@@ -1,0 +1,9 @@
+image:
+  repository: nginx
+  digest: "sha256:01420206024b2430aa7d2ea718d096520129bd9d9b91ddaa4ffd7c4c425bf660"
+
+replicaCount: 1
+
+podLabels:
+  environment: dev
+  team: platform
