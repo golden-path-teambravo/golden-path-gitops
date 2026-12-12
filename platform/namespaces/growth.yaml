@@ -1,0 +1,37 @@
+# Growth squad: dev and prod namespaces, and dev access for growth developers.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: growth-dev
+  labels:
+    team: growth
+    environment: dev
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: growth-prod
+  labels:
+    team: growth
+    environment: prod
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+# Gives growth developers the squad-developer rules in growth-dev only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: growth-developers
+  namespace: growth-dev
+subjects:
+  - kind: Group
+    name: growth-developers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: squad-developer
+  apiGroup: rbac.authorization.k8s.io
