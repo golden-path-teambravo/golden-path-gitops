@@ -1,0 +1,37 @@
+# Accounts squad: dev and prod namespaces, and dev access for accounts developers.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: accounts-dev
+  labels:
+    team: accounts
+    environment: dev
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: accounts-prod
+  labels:
+    team: accounts
+    environment: prod
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+# Gives accounts developers the squad-developer rules in accounts-dev only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: accounts-developers
+  namespace: accounts-dev
+subjects:
+  - kind: Group
+    name: accounts-developers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: squad-developer
+  apiGroup: rbac.authorization.k8s.io
