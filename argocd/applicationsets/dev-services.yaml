@@ -1,0 +1,60 @@
+# One dev Application per services/<squad>/<service>/values-dev.yaml.
+# The directory layout and pruning off are proposals for team review.
+#
+# Admin-approved: Argo CD does not watch this folder. The platform bootstrap in
+# golden-path applies it from a reviewed, pinned commit of this repository
+# (see README.md in this folder). Merging a change here does nothing on its own.
+#
+# Application changes (chart or values on main) are picked up automatically.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: dev-services
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: git@github.com:golden-path-teambravo/golden-path-gitops.git
+        revision: main
+        files:
+          - path: "services/*/*/values-dev.yaml"
+  # Create and update Applications, never delete them, and leave the workloads
+  # running if an Application or this ApplicationSet is removed.
+  syncPolicy:
+    applicationsSync: create-update
+    preserveResourcesOnDeletion: true
+  template:
+    metadata:
+      name: "{{ index .path.segments 1 }}-{{ .path.basename }}-dev"
+      labels:
+        team: "{{ index .path.segments 1 }}"
+        environment: dev
+    spec:
+      # Must stay the fixed name dev: the generator uses it to find the
+      # project-scoped repository credentials.
+      project: dev
+      sources:
+        - repoURL: git@github.com:golden-path-teambravo/golden-path-gitops.git
+          targetRevision: main
+          path: charts/service
+          helm:
+            releaseName: "{{ .path.basename }}"
+            valueFiles:
+              - "$values/{{ .path.path }}/values-dev.yaml"
+        - repoURL: git@github.com:golden-path-teambravo/golden-path-gitops.git
+          targetRevision: main
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{ index .path.segments 1 }}-dev"
+      syncPolicy:
+        automated:
+          enabled: true
+          selfHeal: true
+          # Proposed safety default: removed resources are reported as
+          # OutOfSync, not deleted. Revisit once the team has run it.
+          prune: false
+        syncOptions:
+          - CreateNamespace=false
