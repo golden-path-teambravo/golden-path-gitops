@@ -1,5 +1,5 @@
-# One dev Application per services/<squad>/<service>/values-dev.yaml.
-# The directory layout and pruning off are proposals for team review.
+# One dev Application per services/<squad>/<service>/values-dev.yaml, for the
+# six agreed squads only. Pruning off is a proposal for team review.
 #
 # Admin-approved: Argo CD does not watch this folder. The platform bootstrap in
 # golden-path applies it from a reviewed, pinned commit of this repository
@@ -18,8 +18,16 @@ spec:
     - git:
         repoURL: git@github.com:golden-path-teambravo/golden-path-gitops.git
         revision: main
+        # One path per squad, so a folder for any other squad is never read.
+        # The bootstrap enables Argo CD's stricter file matching, so "*" is
+        # exactly one folder: services/<squad>/a/b/values-dev.yaml is ignored.
         files:
-          - path: "services/*/*/values-dev.yaml"
+          - path: "services/links/*/values-dev.yaml"
+          - path: "services/analytics/*/values-dev.yaml"
+          - path: "services/accounts/*/values-dev.yaml"
+          - path: "services/growth/*/values-dev.yaml"
+          - path: "services/integrations/*/values-dev.yaml"
+          - path: "services/mobile/*/values-dev.yaml"
   # Create and update Applications, never delete them, and leave the workloads
   # running if an Application or this ApplicationSet is removed.
   syncPolicy:
@@ -58,3 +66,6 @@ spec:
           prune: false
         syncOptions:
           - CreateNamespace=false
+          # A sync fails instead of taking over a resource that another
+          # Application already manages.
+          - FailOnSharedResource=true

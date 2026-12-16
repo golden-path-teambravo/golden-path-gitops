@@ -1,0 +1,51 @@
+# Service layout validator
+
+`validate_services.py` checks the `services/` folder before it reaches Argo CD
+(TEAMBRAVO-81). It is a **validation tool, not an enforcement point**: nothing
+stops a pull request that fails it until it runs as a required check on `main`.
+That CI check and a CODEOWNERS file are planned separately; this folder adds no
+workflow and changes no repository settings.
+
+## Running
+
+```bash
+pip install pyyaml          # Python 3.9 or later
+python tools/service-validator/validate_services.py .
+python tools/service-validator/test_validate_services.py
+```
+
+Helm is needed for the render checks. Argo CD v3.6.6 uses Helm 4.3.3, so use
+the same version. `--no-render` skips the render checks and says so. Exit codes:
+0 no findings, 1 findings, 2 the tool could not run (for example Helm missing).
+
+## What it checks
+
+| Check | Finding | Why it matters |
+|---|---|---|
+| Every file under `services/` is `services/<squad>/<service>/values-<dev or prod>.yaml` | `layout` | Anything else is either ignored by the ApplicationSets or, for nested folders under Argo CD's default file matching, turned into an Application with the same name as another one |
+| The squad is one of the six squads, matching `platform/namespaces/` | `unknown-squad` | The ApplicationSets only read the six squad folders |
+| No symlinks | `symlink` | A link could point outside the service folder |
+| The service name is a DNS label, at most 53 characters (Helm's release limit), and the Application name is at most 63 | `name` | Invalid names fail to generate or render |
+| Each values file is exactly one non-empty YAML mapping | `values` | Argo CD turns a list into several Applications with the same name, and one unparsable file stops the whole ApplicationSet |
+| `image.digest` is `sha256:` and 64 hex characters | `values` | The chart only requires a non-empty value: a tag such as `1.27` would render as `nginx@1.27` |
+| No `nameOverride`, `fullnameOverride` or `serviceAccount.name`, and every Deployment uses the ServiceAccount its own service creates | `unsafe-override` | These let a service take another service's resource names or ServiceAccount, and with it any Pod Identity role bound to that account |
+| A `values-prod.yaml` has a `values-dev.yaml` beside it | `prod-without-dev` | Agreed team rule: prod only for services that exist in dev |
+| The Application names the ApplicationSets generate are unique, simulated for Argo CD's default and stricter file matching | `duplicate-app` | Argo CD stops updating every Application in a name collision |
+| Rendered with the real chart (`helm template <service> charts/service --namespace <squad>-<env>`): only the four approved kinds, nothing in another namespace, and no two services render the same kind and name in one namespace | `render`, `duplicate-resource` | For example, services `web` and `web-service` both render `web-service`, because the chart adds `-service` only when the release name does not already contain it |
+
+The Application names come from a simulation of Argo CD's Git file generator,
+written from the v3.6.6 source. They are not Argo CD running. The render checks
+are real Helm output.
+
+## What enforces what
+
+| Rule | Enforced at runtime by | Without required CI |
+|---|---|---|
+| Deploy only to the squad's namespace for that environment | Argo CD: the `dev` and `prod` AppProjects and the pinned ApplicationSets | Enforced |
+| Only Deployment, Service, ServiceAccount and Ingress | Argo CD: AppProject resource lists | Enforced |
+| Only the six squad folders, one folder deep | Argo CD: ApplicationSet paths and the stricter file matching set by the bootstrap | Enforced |
+| One resource managed by only one Application | Argo CD: `FailOnSharedResource=true`, but only for objects already managed by another Application, and the first to sync wins. Not an ownership boundary | Partly enforced |
+| Layout, names, digest format, overrides, prod needs dev, unique names and resources | This validator only | **Not enforced until it is a required check** |
+| A squad's folder changed only by that squad or the platform team | Nothing yet (needs CODEOWNERS and a code-owner review rule) | **Not enforced** |
+| An Ingress host used by only one service | Nothing yet | **Not enforced** |
+| Images only from an approved registry | Nothing yet (the validator checks only the digest form) | **Not enforced** |
