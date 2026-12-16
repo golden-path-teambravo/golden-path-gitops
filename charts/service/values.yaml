@@ -23,6 +23,13 @@ podLabels: {}
 podSecurityContext: {}
 securityContext: {}
 
+# Worker settings. Empty by default, so web apps run their image as normal.
+# command: replaces the image's start command; args: its arguments
+# env: settings passed to the app, e.g. a queue URL
+command: []
+args: []
+env: []
+
 # Port the app listens on inside the container
 containerPort: 80
 
