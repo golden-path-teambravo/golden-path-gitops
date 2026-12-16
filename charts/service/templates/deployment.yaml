@@ -38,10 +38,12 @@ spec:
           {{- end }}
           image: "{{ .Values.image.repository }}@{{ required "image.digest must be set (sha256:...)" .Values.image.digest }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.containerPort }}
           ports:
             - name: http
               containerPort: {{ .Values.containerPort }}
               protocol: TCP
+              {{- end }}
           {{- with .Values.livenessProbe }}
           livenessProbe:
             {{- toYaml . | nindent 12 }}
