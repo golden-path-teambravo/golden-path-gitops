@@ -1,0 +1,71 @@
+# One prod Application per services/<squad>/<service>/values-prod.yaml, for the
+# six agreed squads only (TEAMBRAVO-81).
+#
+# Admin-approved: Argo CD does not watch this folder. The platform bootstrap in
+# golden-path applies it from a reviewed, pinned commit of this repository
+# (see README.md in this folder). Merging a change here does nothing on its own.
+#
+# Prod is synced MANUALLY. A new values-prod.yaml on main creates its
+# Application, and a change to it or to the chart marks the Application
+# OutOfSync, but nothing reaches the prod namespace until a platform admin
+# syncs it. Automatic prod sync needs the team's approval first.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: prod-services
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: git@github.com:golden-path-teambravo/golden-path-gitops.git
+        revision: main
+        # One path per squad, so a folder for any other squad is never read.
+        # The bootstrap enables Argo CD's stricter file matching, so "*" is
+        # exactly one folder: services/<squad>/a/b/values-prod.yaml is ignored.
+        files:
+          - path: "services/links/*/values-prod.yaml"
+          - path: "services/analytics/*/values-prod.yaml"
+          - path: "services/accounts/*/values-prod.yaml"
+          - path: "services/growth/*/values-prod.yaml"
+          - path: "services/integrations/*/values-prod.yaml"
+          - path: "services/mobile/*/values-prod.yaml"
+  # Create and update Applications, never delete them, and leave the workloads
+  # running if an Application or this ApplicationSet is removed.
+  syncPolicy:
+    applicationsSync: create-update
+    preserveResourcesOnDeletion: true
+  template:
+    metadata:
+      name: "{{ index .path.segments 1 }}-{{ .path.basename }}-prod"
+      labels:
+        team: "{{ index .path.segments 1 }}"
+        environment: prod
+    spec:
+      # Must stay the fixed name prod: the generator uses it to find the
+      # project-scoped repository credentials, and the prod project only
+      # allows the six <squad>-prod namespaces.
+      project: prod
+      sources:
+        - repoURL: git@github.com:golden-path-teambravo/golden-path-gitops.git
+          targetRevision: main
+          path: charts/service
+          helm:
+            releaseName: "{{ .path.basename }}"
+            valueFiles:
+              - "$values/{{ .path.path }}/values-prod.yaml"
+        - repoURL: git@github.com:golden-path-teambravo/golden-path-gitops.git
+          targetRevision: main
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{ index .path.segments 1 }}-prod"
+      # No "automated" block: manual sync only. Pruning is therefore never
+      # automatic either.
+      syncPolicy:
+        syncOptions:
+          - CreateNamespace=false
+          # A sync fails instead of taking over a resource that another
+          # Application already manages.
+          - FailOnSharedResource=true
