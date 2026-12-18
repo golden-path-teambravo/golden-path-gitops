@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+
+import argparse
+import json
+import re
+import subprocess
+from urllib.parse import quote
+
+
+APP_BOT = "teambravo-gitops[bot]"
+
+REVIEW_STATES = {
+    "APPROVED",
+    "CHANGES_REQUESTED",
+    "DISMISSED",
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def api(path, paginated=False):
+    command = ["gh", "api", path]
+
+    if paginated:
+        command.extend(["--paginate", "--slurp"])
+
+    result = json.loads(
+        subprocess.check_output(command, text=True)
+    )
+
+    if paginated:
+        return [item for page in result for item in page]
+
+    return result
+
+
+def read_requester(commit):
+    signature = commit.get("signature") or {}
+    author = commit.get("author") or {}
+    user = author.get("user") or {}
+
+    require(
+        signature.get("isValid")
+        and signature.get("wasSignedByGitHub")
+        and user.get("login") == APP_BOT,
+        "Promotion commit must have a verified GitHub App signature",
+    )
+
+    matches = re.findall(
+        r"^Promotion-Requester-ID: ([1-9][0-9]*)$",
+        commit["message"],
+        re.MULTILINE,
+    )
+
+    require(
+        len(matches) == 1,
+        "Expected exactly one promotion requester ID",
+    )
+
+    return int(matches[0])
+
+
+def independent_approval(reviews, requester_id, head_sha, permission):
+    latest = {}
+
+    for review in sorted(reviews, key=lambda item: item["id"]):
+        user = review.get("user") or {}
+
+        if (
+            user.get("type") == "User"
+            and user.get("id")
+            and review.get("state") in REVIEW_STATES
+        ):
+            latest[user["id"]] = review
+
+    for user_id, review in latest.items():
+        if user_id == requester_id:
+            continue
+
+        if review["state"] != "APPROVED":
+            continue
+
+        if review["commit_id"] != head_sha:
+            continue
+
+        if permission(review["user"]["login"]) in {
+            "write", "maintain", "admin"
+        }:
+            return True
+
+    return False
+
+
+def get_commit(repo, head_sha):
+    owner, name = repo.split("/", 1)
+
+    query = """
+    query($owner: String!, $name: String!, $oid: GitObjectID!) {
+      repository(owner: $owner, name: $name) {
+        object(oid: $oid) {
+          ... on Commit {
+            oid
+            message
+            author {
+              user {
+                login
+              }
+            }
+            signature {
+              isValid
+              wasSignedByGitHub
+            }
+          }
+        }
+      }
+    }
+    """
+
+    result = json.loads(
+        subprocess.check_output(
+            [
+                "gh", "api", "graphql",
+                "-f", f"query={query}",
+                "-f", f"owner={owner}",
+                "-f", f"name={name}",
+                "-f", f"oid={head_sha}",
+            ],
+            text=True,
+        )
+    )
+
+    return result["data"]["repository"]["object"]
+
+
+def check_approval(repo, number, expected_head):
+    endpoint = f"repos/{repo}/pulls/{number}"
+    pr = api(endpoint)
+
+    head_sha = pr["head"]["sha"]
+    branch = pr["head"]["ref"]
+
+    require(
+        head_sha == expected_head,
+        "PR head changed; review the latest commit",
+    )
+
+    files = api(f"{endpoint}/files", paginated=True)
+
+    prod_files = [
+        file for file in files
+        if file["filename"].startswith("services/")
+        and file["filename"].endswith("/values-prod.yaml")
+    ]
+
+    if not branch.startswith("ci/promote/") and not prod_files:
+        print("Not a production promotion")
+        return
+
+    require(
+        pr["user"]["login"] == APP_BOT,
+        "Promotion PR must be created by the approved GitHub App",
+    )
+
+    require(
+        pr["head"]["repo"]["full_name"] == repo,
+        "Promotion branch must belong to the GitOps repository",
+    )
+
+    require(
+        pr["commits"] == 1
+        and len(files) == 1
+        and len(prod_files) == 1
+        and prod_files[0]["status"] == "modified",
+        "Promotion must contain one commit updating one prod values file",
+    )
+
+    commit = get_commit(repo, head_sha)
+
+    require(
+        commit["oid"] == head_sha,
+        "Promotion commit does not match the PR head",
+    )
+
+    requester_id = read_requester(commit)
+
+    reviews = api(f"{endpoint}/reviews", paginated=True)
+
+    def permission(login):
+        encoded_login = quote(login, safe="")
+        result = api(
+            f"repos/{repo}/collaborators/{encoded_login}/permission"
+        )
+        return result["permission"]
+
+    require(
+        independent_approval(
+            reviews, requester_id, head_sha, permission
+        ),
+        "An independent authorised reviewer must approve the current commit",
+    )
+
+    require(
+        api(endpoint)["head"]["sha"] == head_sha,
+        "PR head changed during approval verification",
+    )
+
+    print("Independent promotion approval verified")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--pr", required=True, type=int)
+    parser.add_argument("--head", required=True)
+    args = parser.parse_args()
+
+    try:
+        check_approval(args.repo, args.pr, args.head)
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.CalledProcessError,
+    ) as error:
+        parser.exit(1, f"Error: {error}\n")

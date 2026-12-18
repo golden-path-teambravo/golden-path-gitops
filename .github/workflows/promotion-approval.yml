@@ -1,0 +1,63 @@
+name: Promotion Approval
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+
+  pull_request_review:
+    types:
+      - submitted
+      - edited
+      - dismissed
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: promotion-approval-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  approval:
+    name: Independent promotion approval
+
+    runs-on: ubuntu-24.04
+
+    if: github.event.pull_request.base.ref == 'main'
+
+    steps:
+      - name: Checkout Trusted Approval Tooling
+        if: >-
+          github.event.pull_request.user.type == 'Bot' ||
+          startsWith(github.event.pull_request.head.ref, 'ci/promote/')
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Verify Independent Approval
+        if: >-
+          github.event.pull_request.user.type == 'Bot' ||
+          startsWith(github.event.pull_request.head.ref, 'ci/promote/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 tools/image-promotion/check_approval.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --pr "$PR_NUMBER" \
+            --head "$HEAD_SHA"
+
+      - name: Standard Pull Request
+        if: >-
+          github.event.pull_request.user.type != 'Bot' &&
+          !startsWith(github.event.pull_request.head.ref, 'ci/promote/')
+        run: echo "Standard independent PR review rules apply"
