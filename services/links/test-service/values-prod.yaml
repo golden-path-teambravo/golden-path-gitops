@@ -1,0 +1,17 @@
+image:
+  repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/test-service
+  digest: "sha256:9f3fcc81e08d7e13809009b0dd566edca17afbf93a65a0dab9bd3ac7c69b5840"
+
+replicaCount: 1
+
+command: ["python", "-m", "http.server"]
+args: ["8080", "--bind", "0.0.0.0", "--directory", "/tmp"]
+
+containerPort: 8080
+
+service:
+  enabled: false
+
+podLabels:
+  team: links
+  environment: prod
