@@ -1,6 +1,6 @@
 image:
   repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/test-service
-  digest: "sha256:38b2cd0ec88d633b7e47c6e041705c2b394515882b259b3aea2242d0383837a7"
+  digest: "sha256:e9333bedfed8636a47bab3af5d0cc453f510cfa053db811191a8f6e9a09c95e1"
 
 replicaCount: 0
 
