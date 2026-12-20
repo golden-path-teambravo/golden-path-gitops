@@ -2,7 +2,12 @@ image:
   repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/test-service
   digest: "sha256:e9333bedfed8636a47bab3af5d0cc453f510cfa053db811191a8f6e9a09c95e1"
 
-replicaCount: 0
+replicaCount: 1
+
+command: ["python", "-m", "http.server"]
+args: ["8080", "--bind", "0.0.0.0", "--directory", "/tmp"]
+
+containerPort: 8080
 
 service:
   enabled: false
