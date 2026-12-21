@@ -152,6 +152,181 @@ grafana:
 
   defaultDashboardsEnabled: true
 
+  # Dynamic service dashboard for TEAMBRAVO-88.
+  dashboardProviders:
+    linkly-dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: linkly-services
+          orgId: 1
+          folder: Linkly
+          type: file
+          disableDeletion: false
+          allowUiUpdates: false
+          editable: false
+          options:
+            path: /var/lib/grafana/dashboards/linkly-services
+
+  dashboards:
+    linkly-services:
+      service-overview:
+        json: |
+          {
+            "uid": "linkly-service-overview",
+            "title": "Linkly / Service Overview",
+            "description": "Dynamic workload monitoring for Linkly services.",
+            "tags": ["linkly", "services"],
+            "schemaVersion": 39,
+            "version": 1,
+            "editable": false,
+            "refresh": "30s",
+            "time": {
+              "from": "now-1h",
+              "to": "now"
+            },
+            "templating": {
+              "list": [
+                {
+                  "name": "team",
+                  "label": "Team",
+                  "type": "query",
+                  "datasource": {"type": "prometheus", "uid": "prometheus"},
+                  "query": "label_values(kube_pod_labels{namespace=~\".*-(dev|prod)\"}, label_team)",
+                  "refresh": 1,
+                  "sort": 1
+                },
+                {
+                  "name": "environment",
+                  "label": "Environment",
+                  "type": "query",
+                  "datasource": {"type": "prometheus", "uid": "prometheus"},
+                  "query": "label_values(kube_pod_labels{label_team=~\"${team:regex}\"}, label_environment)",
+                  "refresh": 1,
+                  "sort": 1
+                },
+                {
+                  "name": "namespace",
+                  "label": "Namespace",
+                  "type": "query",
+                  "datasource": {"type": "prometheus", "uid": "prometheus"},
+                  "query": "label_values(kube_pod_labels{label_team=~\"${team:regex}\",label_environment=~\"${environment:regex}\"}, namespace)",
+                  "refresh": 1,
+                  "sort": 1
+                },
+                {
+                  "name": "service",
+                  "label": "Service",
+                  "type": "query",
+                  "datasource": {"type": "prometheus", "uid": "prometheus"},
+                  "query": "label_values(kube_pod_labels{namespace=~\"${namespace:regex}\"}, label_app_kubernetes_io_instance)",
+                  "refresh": 1,
+                  "sort": 1
+                }
+              ]
+            },
+            "panels": [
+              {
+                "id": 1,
+                "title": "Ready pods",
+                "type": "stat",
+                "datasource": {"type": "prometheus", "uid": "prometheus"},
+                "gridPos": {"x": 0, "y": 0, "w": 8, "h": 5},
+                "targets": [
+                  {
+                    "refId": "A",
+                    "instant": true,
+                    "range": false,
+                    "expr": "sum(kube_pod_status_ready{condition=\"true\"} and on(namespace,pod) kube_pod_labels{namespace=~\"${namespace:regex}\",label_app_kubernetes_io_instance=~\"${service:regex}\"})"
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "title": "Desired replicas",
+                "type": "stat",
+                "datasource": {"type": "prometheus", "uid": "prometheus"},
+                "gridPos": {"x": 8, "y": 0, "w": 8, "h": 5},
+                "targets": [
+                  {
+                    "refId": "A",
+                    "instant": true,
+                    "range": false,
+                    "expr": "sum(kube_deployment_spec_replicas and on(namespace,deployment) kube_deployment_labels{namespace=~\"${namespace:regex}\",label_app_kubernetes_io_instance=~\"${service:regex}\"})"
+                  }
+                ]
+              },
+              {
+                "id": 3,
+                "title": "Container restarts",
+                "type": "stat",
+                "datasource": {"type": "prometheus", "uid": "prometheus"},
+                "gridPos": {"x": 16, "y": 0, "w": 8, "h": 5},
+                "targets": [
+                  {
+                    "refId": "A",
+                    "instant": true,
+                    "range": false,
+                    "expr": "sum(kube_pod_container_status_restarts_total and on(namespace,pod) kube_pod_labels{namespace=~\"${namespace:regex}\",label_app_kubernetes_io_instance=~\"${service:regex}\"})"
+                  }
+                ]
+              },
+              {
+                "id": 4,
+                "title": "CPU usage",
+                "type": "timeseries",
+                "datasource": {"type": "prometheus", "uid": "prometheus"},
+                "gridPos": {"x": 0, "y": 5, "w": 12, "h": 9},
+                "fieldConfig": {
+                  "defaults": {"unit": "suffix:m"},
+                  "overrides": []
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "legendFormat": "CPU (millicores)",
+                    "expr": "sum(rate(container_cpu_usage_seconds_total{container!=\"\",container!=\"POD\"}[5m]) and on(namespace,pod) kube_pod_labels{namespace=~\"${namespace:regex}\",label_app_kubernetes_io_instance=~\"${service:regex}\"}) * 1000"
+                  }
+                ]
+              },
+              {
+                "id": 5,
+                "title": "Memory usage",
+                "type": "timeseries",
+                "datasource": {"type": "prometheus", "uid": "prometheus"},
+                "gridPos": {"x": 12, "y": 5, "w": 12, "h": 9},
+                "fieldConfig": {
+                  "defaults": {"unit": "suffix: MiB"},
+                  "overrides": []
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "legendFormat": "Memory (MiB)",
+                    "expr": "sum(container_memory_working_set_bytes{container!=\"\",container!=\"POD\"} and on(namespace,pod) kube_pod_labels{namespace=~\"${namespace:regex}\",label_app_kubernetes_io_instance=~\"${service:regex}\"}) / 1024 / 1024"
+                  }
+                ]
+              },
+              {
+                "id": 6,
+                "title": "CPU throttling",
+                "type": "timeseries",
+                "datasource": {"type": "prometheus", "uid": "prometheus"},
+                "gridPos": {"x": 0, "y": 14, "w": 24, "h": 8},
+                "fieldConfig": {
+                  "defaults": {"unit": "percent", "min": 0, "max": 100},
+                  "overrides": []
+                },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "legendFormat": "Throttled periods (%)",
+                    "expr": "100 * sum(rate(container_cpu_cfs_throttled_periods_total{container!=\"\",container!=\"POD\"}[5m]) and on(namespace,pod) kube_pod_labels{namespace=~\"${namespace:regex}\",label_app_kubernetes_io_instance=~\"${service:regex}\"}) / clamp_min(sum(rate(container_cpu_cfs_periods_total{container!=\"\",container!=\"POD\"}[5m]) and on(namespace,pod) kube_pod_labels{namespace=~\"${namespace:regex}\",label_app_kubernetes_io_instance=~\"${service:regex}\"}), 0.000001)"
+                  }
+                ]
+              }
+            ]
+          }
+
   sidecar:
     resources:
       requests:

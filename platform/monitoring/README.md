@@ -2,7 +2,7 @@
 
 Shared Kubernetes monitoring stack for the Linkly Golden Path platform.
 
-Implements the monitoring configuration for [TEAMBRAVO-87](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-87/).
+Implements the monitoring requirements for [TEAMBRAVO-87](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-87/) and [TEAMBRAVO-88](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-88/).
 
 ## Components
 
@@ -33,7 +33,7 @@ Implements the monitoring configuration for [TEAMBRAVO-87](https://pilot-program
 
 The `values.yaml` file contains project-specific overrides for the upstream Helm chart.
 
-The Argo CD Application will enforce the selected chart version.
+The Argo CD Application enforces the selected chart version and references monitoring values from an approved, pinned GitOps revision.
 
 ## Resource Allocation
 
@@ -47,19 +47,19 @@ Resource requests are based on the worker capacity assessment completed under TE
 | Prometheus Operator | 1 | 100m | 128Mi |
 | kube-state-metrics | 1 | 50m | 128Mi |
 | Node Exporter | 3 | 75m | 192Mi |
-| **Total** | **8** | **725m** | **1,728Mi** |
-
-Two additional configuration reloader containers are expected to increase the steady-state resource requests to 775m CPU and 1,792Mi memory.
+| **Subtotal** | **8** | **725m** | **1,728Mi** |
+| Configuration reloader containers | — | 50m | 64Mi |
+| **Total** | **8** | **775m** | **1,792Mi** |
 
 Temporary admission webhook Jobs each request 25m CPU and 32Mi memory.
 
-These allocations are scheduling requests, not measured resource consumption. Actual consumption and scheduling behaviour require live validation.
+These allocations are scheduling requests, not measured resource consumption. Live validation confirmed that all eight long-running monitoring pods were scheduled successfully across the existing three `t3.medium` worker nodes.
 
 ## Storage
 
 Ephemeral storage was agreed for the simulation to avoid introducing additional EBS CSI infrastructure, IAM permissions and persistent storage expenditure.
 
-Historical Prometheus metrics and other non-persisted runtime state are lost when pods are replaced.
+Historical Prometheus metrics are lost when the Prometheus pod is replaced. Other non-persisted runtime state may also be lost following pod replacement.
 
 Dashboards and alert configuration are maintained in Git so they can be restored automatically.
 
@@ -68,10 +68,11 @@ Dashboards and alert configuration are maintained in Git so they can be restored
 - Administrative Services use `ClusterIP`.
 - Public ingress is disabled.
 - Grafana anonymous access and self-registration are disabled.
-- Grafana administrator credentials are referenced from the externally managed `grafana-admin` Kubernetes Secret.
+- Grafana administrator credentials are referenced from the bootstrap-managed `grafana-admin` Kubernetes Secret.
 - Credentials are not maintained in the Git repository.
-- Grafana dashboard and datasource discovery is restricted to the monitoring namespace.
+- Grafana sidecar dashboard and datasource discovery is restricted to the monitoring namespace.
 - Grafana uses namespace-scoped, read-only ConfigMap permissions.
+- Manual updates to provisioned dashboards are disabled.
 - Prometheus uses projected ServiceAccount token authentication for supported control plane scrape targets rather than a long-lived token Secret.
 - Admission webhooks remain enabled.
 - Node Exporter requires host-level access to collect worker node metrics.
@@ -85,6 +86,36 @@ The default controller manager, scheduler, etcd and kube-proxy monitoring target
 API server, kubelet, CoreDNS and worker node monitoring remain enabled.
 
 Additional EKS control plane metrics and kube-proxy endpoint monitoring are outside the initial implementation scope.
+
+## Dynamic Service Dashboard
+
+The Linkly Service Overview dashboard is provisioned automatically through the monitoring Helm values.
+
+| Property | Value |
+|---|---|
+| Dashboard UID | `linkly-service-overview` |
+| Grafana folder | `Linkly` |
+| Datasource | Prometheus |
+| Refresh interval | 30 seconds |
+
+The dashboard provides dynamic team, environment, namespace and service selection using Kubernetes metadata exposed by kube-state-metrics. Services are identified by the `app.kubernetes.io/instance` label, which the shared Helm chart derives from the release name.
+
+### Panels
+
+- Ready pods
+- Desired replicas
+- Container restarts
+- CPU usage (millicores)
+- Memory usage (MiB)
+- CPU throttling (%)
+
+New services deployed through the shared chart become selectable once Prometheus collects their pod label metrics. No manual dashboard creation is required.
+
+Service discovery relies on pod metadata. Services scaled to zero may not appear in the dashboard selector until pods become available.
+
+The dashboard is centrally managed through GitOps, preserving existing project and namespace security restrictions.
+
+Application-specific HTTP metrics require additional instrumentation. SQS-specific metrics are tracked separately under TEAMBRAVO-96.
 
 ## Local Validation
 
@@ -125,22 +156,25 @@ helm lint /tmp/kube-prometheus-stack-96.9.1.tgz \
 ### Validation Results
 
 - Helm template rendering passed.
-- Helm lint passed with zero chart failures.
-- 118 Kubernetes resources rendered, including installation and test hooks.
+- Baseline monitoring Helm lint passed with zero chart failures.
 - Monitoring resource requests match the capacity assessment.
 - Grafana references the intended administrator Secret.
 - Grafana uses namespace-scoped ConfigMap permissions.
-- Long-lived Prometheus service account token Secret is not rendered.
+- Long-lived Prometheus ServiceAccount token Secret is not rendered.
 - No public Ingress, LoadBalancer or NodePort resources are rendered.
 - Prometheus and Alertmanager persistent storage specifications are absent.
+- Dynamic dashboard provider, ConfigMap and volume mounts rendered successfully.
+- All twelve dashboard panel query checks passed against the existing web service and worker.
 
 ## Deployment Status
 
-This configuration does not independently deploy the monitoring stack.
+The monitoring stack has been deployed to the Linkly EKS cluster through the trusted platform bootstrap in `golden-path`.
 
-The monitoring AppProject, Application, namespace and administrative Secret must be integrated through the trusted platform bootstrap in `golden-path`.
+Live validation confirmed successful GitOps reconciliation, healthy monitoring workloads, metric collection, Grafana visualisation, alert reception, Grafana pod recovery and repeatable bootstrap execution.
 
-Live scheduling, metric collection, administrative access and recovery after pod replacement remain outstanding until that integration is completed.
+Monitoring configuration changes require independent approval and an update to the pinned monitoring revision and manifest lock in `golden-path` before deployment.
+
+The dynamic dashboard configuration has been implemented and validated through Helm rendering and live Prometheus queries. Live Grafana provisioning and automatic discovery of newly deployed services remain pending.
 
 ## Related Tickets
 
