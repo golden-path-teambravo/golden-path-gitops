@@ -1,0 +1,199 @@
+# kube-prometheus-stack chart version: 96.9.1
+# Shared monitoring stack for the Linkly EKS cluster.
+
+prometheus:
+  enabled: true
+
+  service:
+    type: ClusterIP
+
+  ingress:
+    enabled: false
+
+  prometheusSpec:
+    replicas: 1
+
+    retention: 24h
+    retentionSize: 1GB
+    scrapeInterval: 30s
+
+    resources:
+      requests:
+        cpu: 300m
+        memory: 768Mi
+
+    # Ephemeral storage agreed for the simulation.
+    # Historical metrics are lost when the pod is replaced.
+    storageSpec: {}
+
+  serviceAccount:
+    create: true
+    automountServiceAccountToken: true
+    createTokenSecret: false
+
+  controlPlaneScrapeClass:
+    enabled: true
+
+alertmanager:
+  enabled: true
+
+  service:
+    type: ClusterIP
+
+  ingress:
+    enabled: false
+
+  alertmanagerSpec:
+    replicas: 1
+    retention: 24h
+
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+
+    # Ephemeral storage agreed for the simulation.
+    storage: {}
+
+prometheusOperator:
+  enabled: true
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+
+  admissionWebhooks:
+    enabled: true
+
+    patch:
+      enabled: true
+
+      resources:
+        requests:
+          cpu: 25m
+          memory: 32Mi
+
+  prometheusConfigReloader:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 32Mi
+
+# EKS-specific monitoring configuration.
+
+kubeApiServer:
+  enabled: true
+
+kubelet:
+  enabled: true
+
+kubeControllerManager:
+  enabled: false
+
+kubeScheduler:
+  enabled: false
+
+kubeEtcd:
+  enabled: false
+
+kubeProxy:
+  enabled: false
+
+coreDns:
+  enabled: true
+
+windowsMonitoring:
+  enabled: false
+
+# Disable rule groups associated with excluded monitoring targets.
+defaultRules:
+  create: true
+
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+    windows: false
+
+grafana:
+  enabled: true
+  replicas: 1
+
+  service:
+    type: ClusterIP
+
+  ingress:
+    enabled: false
+
+  persistence:
+    enabled: false
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+
+  grafana.ini:
+    auth.anonymous:
+      enabled: false
+    users:
+      allow_sign_up: false
+
+  rbac:
+    namespaced: true
+
+  defaultDashboardsEnabled: true
+
+  sidecar:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+
+    dashboards:
+      enabled: true
+      searchNamespace: monitoring
+      resource: configmap
+      label: grafana_dashboard
+      labelValue: "1"
+      provider:
+        allowUiUpdates: false
+
+    datasources:
+      enabled: true
+      searchNamespace: monitoring
+      resource: configmap
+      defaultDatasourceEnabled: true
+      isDefaultDatasource: true
+
+kubeStateMetrics:
+  enabled: true
+
+kube-state-metrics:
+  replicas: 1
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+  metricLabelsAllowlist:
+    - pods=[team,service,environment,app.kubernetes.io/instance]
+    - deployments=[team,service,environment,app.kubernetes.io/instance]
+
+nodeExporter:
+  enabled: true
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
