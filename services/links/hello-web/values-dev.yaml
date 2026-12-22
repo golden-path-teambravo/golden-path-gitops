@@ -10,15 +10,15 @@ podLabels:
   team: links
   environment: dev
 
-# TEMPORARY acceptance-test hostname for the shared NLB (TEAMBRAVO-83).
-# .test is a reserved domain (RFC 6761) and never resolves publicly: test with
-#   curl -H 'Host: hello-web.links.dev.linkly.test' http://<NLB address>/
-# Replace with hello-web.links.dev.<domain> once the project domain exists.
+# Routed through Traefik behind the shared NLB (TEAMBRAVO-83). Dev hostname
+# convention: <service>.<squad>.dev.<domain> (docs/architecture/dns.md in
+# golden-path). Until a DNS record exists, test with the Host header:
+#   curl -H 'Host: hello-web.links.dev.project-hub.click' http://<NLB address>/
 ingress:
   enabled: true
   className: traefik
   hosts:
-    - host: hello-web.links.dev.linkly.test
+    - host: hello-web.links.dev.project-hub.click
       paths:
         - path: /
           pathType: Prefix
