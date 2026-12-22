@@ -134,6 +134,55 @@ additionalPrometheusRulesMap:
               summary: "{{ $labels.service }} has high memory usage"
               description: "Container {{ $labels.container }} in pod {{ $labels.pod }} is using more than 80% of its memory limit."
 
+  linkly-sqs:
+    groups:
+      - name: linkly.sqs
+        rules:
+          - alert: LinklyQueueBacklog
+            expr: |
+              max by (team, service, environment, namespace, dimension_QueueName, queue_type) (
+                aws_sqs_approximate_number_of_messages_visible_maximum{
+                  job="sqs-monitoring",
+                  queue_type="main"
+                }
+              ) >= 10
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.service }} has a queue backlog"
+              description: "Queue {{ $labels.dimension_QueueName }} has {{ $value }} visible messages."
+
+          - alert: LinklyQueueMessageAgeHigh
+            expr: |
+              max by (team, service, environment, namespace, dimension_QueueName, queue_type) (
+                aws_sqs_approximate_age_of_oldest_message_maximum{
+                  job="sqs-monitoring",
+                  queue_type="main"
+                }
+              ) > 300
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.service }} has ageing queue messages"
+              description: "The oldest message in {{ $labels.dimension_QueueName }} is {{ $value }} seconds old."
+
+          - alert: LinklyDeadLetterQueueNotEmpty
+            expr: |
+              max by (team, service, environment, namespace, dimension_QueueName, queue_type) (
+                aws_sqs_approximate_number_of_messages_visible_maximum{
+                  job="sqs-monitoring",
+                  queue_type="dlq"
+                }
+              ) > 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "{{ $labels.service }} has dead-letter messages"
+              description: "Dead-letter queue {{ $labels.dimension_QueueName }} contains {{ $value }} visible messages."
+
 prometheus:
   enabled: true
 
@@ -646,13 +695,11 @@ extraManifests:
                 statistics: [Maximum]
                 period: 60
                 length: 600
-                delay: 120
                 nilToZero: false
               - name: ApproximateAgeOfOldestMessage
                 statistics: [Maximum]
                 period: 60
                 length: 600
-                delay: 120
                 nilToZero: false
 
           - name: linkly-hello-worker-dlq
@@ -671,7 +718,6 @@ extraManifests:
                 statistics: [Maximum]
                 period: 60
                 length: 600
-                delay: 120
                 nilToZero: false
 
           - name: linkly-access-test-dev
@@ -745,7 +791,7 @@ extraManifests:
             environment: shared
           annotations:
             # Increment when the exporter configuration changes.
-            platform.linkly.internal/config-revision: "1"
+            platform.linkly.internal/config-revision: "2"
         spec:
           serviceAccountName: sqs-monitoring
           automountServiceAccountToken: false
