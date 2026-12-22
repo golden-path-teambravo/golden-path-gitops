@@ -1,0 +1,37 @@
+replicaCount: 1
+image:
+  repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/eid-python-demo
+  digest: sha256:69fa265fe460c77bd4c2c8d8f0a858e37587ce241cee645bd394142c2c849400
+podLabels:
+  service: eid-python-demo
+  team: growth
+  environment: prod
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+containerPort: 8080
+service:
+  enabled: true
+  type: ClusterIP
+  port: 80
+env:
+- name: PORT
+  value: '8080'
+- name: AWS_REGION
+  value: eu-west-2
+- name: QUEUE_URL
+  value: https://sqs.eu-west-2.amazonaws.com/264724983119/linkly-eid-python-demo-prod
+- name: BUCKET_NAME
+  value: linkly-eid-python-demo-prod-264724983119
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
