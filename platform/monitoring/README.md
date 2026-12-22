@@ -203,8 +203,8 @@ are maintained in `tests/workload-alerts.test.yaml` and cover alert
 thresholds, firing delays, ownership labels and recovery.
 
 Squad Slack routing is tracked under TEAMBRAVO-90.
-SQS metrics collection is tracked separately under TEAMBRAVO-96.
-Queue-specific alert validation remains dependent on that integration.
+SQS metrics and alerts are documented in the SQS Monitoring section
+below under TEAMBRAVO-96.
 
 ## Slack Alert Routing
 
@@ -334,8 +334,23 @@ IAM policy simulation confirmed metric reads are allowed while the
 tested CloudWatch write, SQS message consumption and S3 listing
 operations are denied.
 
-Live SQS alert firing, Slack delivery and recovery validation remain
-outstanding.
+### Live validation
+
+Live testing completed on 22 December 2026 using dedicated dev test
+queues.
+
+| Alert | Observed value | Firing | Recovery | Slack delivery |
+|---|---|---|---|---|
+| LinklyQueueBacklog | 12 messages | Passed | Passed | Passed |
+| LinklyQueueMessageAgeHigh | 455 seconds | Passed | Passed | Passed |
+| LinklyDeadLetterQueueNotEmpty | 1 message | Passed | Passed | Passed |
+
+All notifications were routed to the Links squad with the expected
+ownership labels. Test messages were removed and all three alert rules
+returned to healthy, inactive states.
+
+No production queues were modified. The DLQ test validated monitoring
+and alerting, not automatic message redrive.
 
 ## Related Tickets
 
