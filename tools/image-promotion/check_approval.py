@@ -135,6 +135,25 @@ def get_commit(repo, head_sha):
     return result["data"]["repository"]["object"]
 
 
+def is_initial_registration(pr, files):
+    """Only the App's single-service, added-only dev/prod pair qualifies."""
+    if pr["head"]["ref"].startswith("ci/promote/"):
+        return False
+    if pr["commits"] != 1 or len(files) != 2:
+        return False
+    paths = {file["filename"] for file in files}
+    prod = next((path for path in paths if re.fullmatch(
+        r"services/[a-z0-9-]+/[a-z0-9-]+/values-prod\.yaml", path
+    )), None)
+    if not prod or paths != {prod, prod.replace("values-prod.yaml", "values-dev.yaml")}:
+        return False
+    _, squad, service, _ = prod.split("/")
+    return (
+        pr["head"]["ref"] == f"feat/initial-values-{squad}-{service}"
+        and all(file["status"] == "added" for file in files)
+    )
+
+
 def check_approval(repo, number, expected_head):
     endpoint = f"repos/{repo}/pulls/{number}"
     pr = api(endpoint)
@@ -169,22 +188,28 @@ def check_approval(repo, number, expected_head):
         "Promotion branch must belong to the GitOps repository",
     )
 
-    require(
-        pr["commits"] == 1
-        and len(files) == 1
-        and len(prod_files) == 1
-        and prod_files[0]["status"] == "modified",
-        "Promotion must contain one commit updating one prod values file",
-    )
+    registration = is_initial_registration(pr, files)
+    if registration:
+        # Initial registration uses the App's normal PR review, not the signed
+        # requester trailer that only the promotion workflow produces.
+        requester_id = pr["user"]["id"]
+    else:
+        require(
+            pr["commits"] == 1
+            and len(files) == 1
+            and len(prod_files) == 1
+            and prod_files[0]["status"] == "modified",
+            "Promotion must contain one commit updating one prod values file",
+        )
 
-    commit = get_commit(repo, head_sha)
+        commit = get_commit(repo, head_sha)
 
-    require(
-        commit["oid"] == head_sha,
-        "Promotion commit does not match the PR head",
-    )
+        require(
+            commit["oid"] == head_sha,
+            "Promotion commit does not match the PR head",
+        )
 
-    requester_id = read_requester(commit)
+        requester_id = read_requester(commit)
 
     reviews = api(f"{endpoint}/reviews", paginated=True)
 
@@ -207,7 +232,8 @@ def check_approval(repo, number, expected_head):
         "PR head changed during approval verification",
     )
 
-    print("Independent promotion approval verified")
+    print("Initial registration approval verified" if registration
+          else "Independent promotion approval verified")
 
 
 if __name__ == "__main__":
