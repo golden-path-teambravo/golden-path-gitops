@@ -268,7 +268,74 @@ New queues must be added to the Git-managed exporter configuration.
 Increment the Deployment's config-revision annotation when changing
 the exporter configuration.
 
-Live metric collection and queue alert validation remain outstanding.
+Live collection has been verified for all six configured queues.
+Prometheus reports six queue-depth series and three oldest-message-age
+series with the expected ownership labels.
+
+### Prometheus validation
+
+Expose Prometheus locally in a separate terminal:
+
+```bash
+kubectl port-forward -n monitoring \
+    svc/monitoring-kube-prometheus-prometheus 9090:9090
+```
+
+Query main queue depth:
+
+```bash
+curl -fsSG http://localhost:9090/api/v1/query \
+    --data-urlencode 'query=aws_sqs_approximate_number_of_messages_visible_maximum{queue_type="main"}' \
+    | python3 -m json.tool
+```
+
+Query oldest message age:
+
+```bash
+curl -fsSG http://localhost:9090/api/v1/query \
+    --data-urlencode 'query=aws_sqs_approximate_age_of_oldest_message_maximum' \
+    | python3 -m json.tool
+```
+
+Query dead-letter queue depth:
+
+```bash
+curl -fsSG http://localhost:9090/api/v1/query \
+    --data-urlencode 'query=aws_sqs_approximate_number_of_messages_visible_maximum{queue_type="dlq"}' \
+    | python3 -m json.tool
+```
+
+Verify exporter availability:
+
+```bash
+curl -fsSG http://localhost:9090/api/v1/query \
+    --data-urlencode 'query=up{job="sqs-monitoring"}' \
+    | python3 -m json.tool
+```
+
+The exporter should report `up=1`. Metric results should include
+the queue identity, team, service, environment and queue type labels.
+
+### Shared SQS alerts
+
+| Alert | Condition | Duration | Severity |
+|---|---|---|---|
+| LinklyQueueBacklog | At least 10 visible messages | 2m | Warning |
+| LinklyQueueMessageAgeHigh | Oldest message exceeds 300 seconds | 2m | Warning |
+| LinklyDeadLetterQueueNotEmpty | At least one visible DLQ message | 1m | Critical |
+
+Thresholds are initial simulation defaults. Alerts reuse the existing
+squad Slack routing through their team ownership labels.
+
+Automated tests in `tests/sqs-alerts.test.yaml` validate firing delays,
+ownership labels and recovery.
+
+IAM policy simulation confirmed metric reads are allowed while the
+tested CloudWatch write, SQS message consumption and S3 listing
+operations are denied.
+
+Live SQS alert firing, Slack delivery and recovery validation remain
+outstanding.
 
 ## Related Tickets
 

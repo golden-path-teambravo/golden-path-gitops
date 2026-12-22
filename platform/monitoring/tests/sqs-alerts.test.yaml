@@ -1,0 +1,87 @@
+rule_files:
+  - linkly-sqs-rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+
+    input_series:
+      - series: 'aws_sqs_approximate_number_of_messages_visible_maximum{job="sqs-monitoring",team="links",service="access-test",environment="dev",namespace="monitoring",dimension_QueueName="linkly-access-test-dev",queue_type="main"}'
+        values: "0 10 10 10 0"
+
+      - series: 'aws_sqs_approximate_age_of_oldest_message_maximum{job="sqs-monitoring",team="links",service="access-test",environment="dev",namespace="monitoring",dimension_QueueName="linkly-access-test-dev",queue_type="main"}'
+        values: "0 301 301 301 0"
+
+      - series: 'aws_sqs_approximate_number_of_messages_visible_maximum{job="sqs-monitoring",team="links",service="access-test",environment="dev",namespace="monitoring",dimension_QueueName="linkly-access-test-dev-dlq",queue_type="dlq"}'
+        values: "0 1 1 1 0"
+
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: LinklyQueueBacklog
+        exp_alerts: []
+
+      - eval_time: 3m
+        alertname: LinklyQueueBacklog
+        exp_alerts:
+          - exp_labels:
+              team: links
+              service: access-test
+              environment: dev
+              namespace: monitoring
+              dimension_QueueName: linkly-access-test-dev
+              queue_type: main
+              severity: warning
+            exp_annotations:
+              summary: "access-test has a queue backlog"
+              description: "Queue linkly-access-test-dev has 10 visible messages."
+
+      - eval_time: 4m
+        alertname: LinklyQueueBacklog
+        exp_alerts: []
+
+      - eval_time: 2m
+        alertname: LinklyQueueMessageAgeHigh
+        exp_alerts: []
+
+      - eval_time: 3m
+        alertname: LinklyQueueMessageAgeHigh
+        exp_alerts:
+          - exp_labels:
+              team: links
+              service: access-test
+              environment: dev
+              namespace: monitoring
+              dimension_QueueName: linkly-access-test-dev
+              queue_type: main
+              severity: warning
+            exp_annotations:
+              summary: "access-test has ageing queue messages"
+              description: "The oldest message in linkly-access-test-dev is 301 seconds old."
+
+      - eval_time: 4m
+        alertname: LinklyQueueMessageAgeHigh
+        exp_alerts: []
+
+      - eval_time: 1m
+        alertname: LinklyDeadLetterQueueNotEmpty
+        exp_alerts: []
+
+      - eval_time: 2m
+        alertname: LinklyDeadLetterQueueNotEmpty
+        exp_alerts:
+          - exp_labels:
+              team: links
+              service: access-test
+              environment: dev
+              namespace: monitoring
+              dimension_QueueName: linkly-access-test-dev-dlq
+              queue_type: dlq
+              severity: critical
+            exp_annotations:
+              summary: "access-test has dead-letter messages"
+              description: "Dead-letter queue linkly-access-test-dev-dlq contains 1 visible messages."
+
+      - eval_time: 4m
+        alertname: LinklyDeadLetterQueueNotEmpty
+        exp_alerts: []
