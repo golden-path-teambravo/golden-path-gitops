@@ -1,0 +1,31 @@
+replicaCount: 1
+image:
+  repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/test-web
+  digest: sha256:d693b968bb8cae0974a200f5a6597ffee9d16de91f73b9b82df6ed73479c45db
+podLabels:
+  service: test-web
+  team: links
+  environment: dev
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+containerPort: 8080
+service:
+  enabled: true
+  type: ClusterIP
+  port: 80
+env:
+- name: PORT
+  value: '8080'
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
