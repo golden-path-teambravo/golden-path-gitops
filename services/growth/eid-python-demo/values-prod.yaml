@@ -1,7 +1,7 @@
 replicaCount: 1
 image:
   repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/eid-python-demo
-  digest: sha256:69fa265fe460c77bd4c2c8d8f0a858e37587ce241cee645bd394142c2c849400
+  digest: "sha256:5128fc8dcea13798b8ea1536607fc020263fea9118b79cf5f55c9ed7a7761360"
 podLabels:
   service: eid-python-demo
   team: growth
