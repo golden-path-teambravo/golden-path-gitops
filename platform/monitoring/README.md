@@ -248,6 +248,28 @@ bash platform/monitoring/tests/alertmanager-routes.sh
 The suite validates configuration syntax, all six squad routes, fallback
 routing and internal alert exclusions without sending notifications.
 
+## SQS Monitoring
+
+YACE v0.69.0 collects SQS metrics from CloudWatch using EKS Pod Identity.
+The exporter runs in the monitoring namespace with no stored AWS
+credentials or public endpoint.
+
+The configuration explicitly selects approved queues in eu-west-2
+and assigns team, service, environment and queue type labels.
+
+Collected metrics include queue depth, oldest message age and
+dead-letter queue depth.
+
+IAM grants read-only `cloudwatch:GetMetricStatistics` access.
+AWS requires a wildcard resource for this operation; Eid accepted
+this documented limitation for the simulation.
+
+New queues must be added to the Git-managed exporter configuration.
+Increment the Deployment's config-revision annotation when changing
+the exporter configuration.
+
+Live metric collection and queue alert validation remain outstanding.
+
 ## Related Tickets
 
 - [TEAMBRAVO-29](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-29/): Worker capacity assessment.
