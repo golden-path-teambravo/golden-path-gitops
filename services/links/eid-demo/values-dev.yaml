@@ -1,0 +1,31 @@
+replicaCount: 1
+image:
+  repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/eid-demo
+  digest: sha256:5297cc111d12c245678ff9e17bb2202df822284bbe9395739b622909e2eeb6db
+podLabels:
+  service: eid-demo
+  team: links
+  environment: dev
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+containerPort: 8080
+service:
+  enabled: true
+  type: ClusterIP
+  port: 80
+env:
+- name: PORT
+  value: '8080'
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
