@@ -174,7 +174,37 @@ Live validation confirmed successful GitOps reconciliation, healthy monitoring w
 
 Monitoring configuration changes require independent approval and an update to the pinned monitoring revision and manifest lock in `golden-path` before deployment.
 
-The dynamic dashboard configuration has been implemented and validated through Helm rendering and live Prometheus queries. Live Grafana provisioning and automatic discovery of newly deployed services remain pending.
+The dynamic dashboard configuration has been validated through Helm
+rendering, live Prometheus queries, Grafana provisioning and automatic
+discovery of newly deployed web and worker services.
+
+## Shared Workload Alerts
+
+Shared Prometheus alert rules automatically cover web services and
+workers deployed across all six squads in dev and prod.
+
+| Alert | Condition | Duration | Severity |
+|---|---|---|---|
+| LinklyServiceUnavailable | Available replicas below desired replicas | 2m | Critical |
+| LinklyServiceRestarting | At least 3 container restarts within 10m | Immediate | Warning |
+| LinklyServiceHighCPU | CPU usage above 80% of container limit | 5m | Warning |
+| LinklyServiceHighMemory | Memory usage above 80% of container limit | 5m | Warning |
+
+Recording rules derive team and environment from namespace names and
+service identity from the Helm release label.
+
+All alerts include team, service, environment and severity labels.
+New services require no individual alert configuration.
+
+CPU and memory alerts require configured container resource limits.
+
+Alert rules are managed through GitOps. Automated Prometheus unit tests
+are maintained in `tests/workload-alerts.test.yaml` and cover alert
+thresholds, firing delays, ownership labels and recovery.
+
+Squad Slack routing is tracked under TEAMBRAVO-90.
+SQS metrics collection is tracked separately under TEAMBRAVO-96.
+Queue-specific alert validation remains dependent on that integration.
 
 ## Related Tickets
 
@@ -182,6 +212,6 @@ The dynamic dashboard configuration has been implemented and validated through H
 - [TEAMBRAVO-41](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-41/): Argo CD installation.
 - [TEAMBRAVO-87](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-87/): Monitoring stack.
 - [TEAMBRAVO-88](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-88/): Dynamic service dashboards.
-- [TEAMBRAVO-89](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-89/): Default alerting rules.
+- [TEAMBRAVO-89](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-89/): Add default alerts for web services and queue workers.
 - [TEAMBRAVO-90](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-90/): Slack alert routing.
 - [TEAMBRAVO-96](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-96/): SQS monitoring.

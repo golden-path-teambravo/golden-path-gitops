@@ -1,0 +1,136 @@
+rule_files:
+  - linkly-workloads-rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Deployment failure, firing delay and recovery without pod metadata.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_labels{namespace="links-dev",deployment="test-web",label_app_kubernetes_io_instance="test-web"}'
+        values: "1x12"
+
+      - series: 'kube_deployment_spec_replicas{namespace="links-dev",deployment="test-web"}'
+        values: "2x12"
+
+      - series: 'kube_deployment_status_replicas_available{namespace="links-dev",deployment="test-web"}'
+        values: "2 1 1 1 2x8"
+
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: LinklyServiceUnavailable
+        exp_alerts: []
+
+      - eval_time: 2m
+        alertname: LinklyServiceUnavailable
+        exp_alerts: []
+
+      - eval_time: 3m
+        alertname: LinklyServiceUnavailable
+        exp_alerts:
+          - exp_labels:
+              namespace: links-dev
+              deployment: test-web
+              team: links
+              service: test-web
+              environment: dev
+              severity: critical
+            exp_annotations:
+              summary: "test-web has unavailable replicas"
+              description: "test-web in links-dev has 1 unavailable replicas."
+
+      - eval_time: 4m
+        alertname: LinklyServiceUnavailable
+        exp_alerts: []
+
+  # Resource pressure and repeated restarts.
+  # A different squad and environment verify dynamic ownership.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_labels{namespace="analytics-prod",pod="test-worker-abc",label_app_kubernetes_io_instance="test-worker"}'
+        values: "1x20"
+
+      - series: 'kube_pod_container_status_restarts_total{namespace="analytics-prod",pod="test-worker-abc",container="service"}'
+        values: "0 0 1 2 3 4 4x14"
+
+      - series: 'container_cpu_usage_seconds_total{namespace="analytics-prod",pod="test-worker-abc",container="service",job="kubelet",metrics_path="/metrics/cadvisor"}'
+        values: "0+12x11 132x8"
+
+      - series: 'container_memory_working_set_bytes{namespace="analytics-prod",pod="test-worker-abc",container="service",job="kubelet",metrics_path="/metrics/cadvisor"}'
+        values: "90x6 10x13"
+
+      - series: 'kube_pod_container_resource_limits{namespace="analytics-prod",pod="test-worker-abc",container="service",resource="cpu"}'
+        values: "0.2x20"
+
+      - series: 'kube_pod_container_resource_limits{namespace="analytics-prod",pod="test-worker-abc",container="service",resource="memory"}'
+        values: "100x20"
+
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: LinklyServiceRestarting
+        exp_alerts: []
+
+      - eval_time: 5m
+        alertname: LinklyServiceRestarting
+        exp_alerts:
+          - exp_labels:
+              namespace: analytics-prod
+              pod: test-worker-abc
+              container: service
+              team: analytics
+              service: test-worker
+              environment: prod
+              severity: warning
+            exp_annotations:
+              summary: "test-worker is restarting repeatedly"
+              description: "Container service in pod test-worker-abc has restarted repeatedly within 10 minutes."
+
+      - eval_time: 16m
+        alertname: LinklyServiceRestarting
+        exp_alerts: []
+
+      - eval_time: 5m
+        alertname: LinklyServiceHighCPU
+        exp_alerts: []
+
+      - eval_time: 10m
+        alertname: LinklyServiceHighCPU
+        exp_alerts:
+          - exp_labels:
+              namespace: analytics-prod
+              pod: test-worker-abc
+              container: service
+              team: analytics
+              service: test-worker
+              environment: prod
+              severity: warning
+            exp_annotations:
+              summary: "test-worker has high CPU usage"
+              description: "Container service in pod test-worker-abc is using more than 80% of its CPU limit."
+
+      - eval_time: 17m
+        alertname: LinklyServiceHighCPU
+        exp_alerts: []
+
+      - eval_time: 4m
+        alertname: LinklyServiceHighMemory
+        exp_alerts: []
+
+      - eval_time: 5m
+        alertname: LinklyServiceHighMemory
+        exp_alerts:
+          - exp_labels:
+              namespace: analytics-prod
+              pod: test-worker-abc
+              container: service
+              team: analytics
+              service: test-worker
+              environment: prod
+              severity: warning
+            exp_annotations:
+              summary: "test-worker has high memory usage"
+              description: "Container service in pod test-worker-abc is using more than 80% of its memory limit."
+
+      - eval_time: 7m
+        alertname: LinklyServiceHighMemory
+        exp_alerts: []

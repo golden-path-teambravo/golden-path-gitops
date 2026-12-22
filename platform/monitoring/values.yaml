@@ -1,6 +1,139 @@
 # kube-prometheus-stack chart version: 96.9.1
 # Shared monitoring stack for the Linkly EKS cluster.
 
+# Shared workload alert rules for TEAMBRAVO-89.
+additionalPrometheusRulesMap:
+  linkly-workloads:
+    groups:
+      - name: linkly.workloads
+        rules:
+          - record: linkly:deployment:info
+            expr: |
+              label_replace(
+                label_replace(
+                  label_replace(
+                    max by (namespace, deployment, label_app_kubernetes_io_instance) (
+                      kube_deployment_labels{
+                        namespace=~"(links|analytics|accounts|growth|integrations|mobile)-(dev|prod)",
+                        label_app_kubernetes_io_instance!=""
+                      }
+                    ),
+                    "service", "$1", "label_app_kubernetes_io_instance", "(.+)"
+                  ),
+                  "team", "$1", "namespace", "^(.+)-(dev|prod)$"
+                ),
+                "environment", "$2", "namespace", "^(.+)-(dev|prod)$"
+              )
+
+          - record: linkly:pod:info
+            expr: |
+              label_replace(
+                label_replace(
+                  label_replace(
+                    max by (namespace, pod, label_app_kubernetes_io_instance) (
+                      kube_pod_labels{
+                        namespace=~"(links|analytics|accounts|growth|integrations|mobile)-(dev|prod)",
+                        label_app_kubernetes_io_instance!=""
+                      }
+                    ),
+                    "service", "$1", "label_app_kubernetes_io_instance", "(.+)"
+                  ),
+                  "team", "$1", "namespace", "^(.+)-(dev|prod)$"
+                ),
+                "environment", "$2", "namespace", "^(.+)-(dev|prod)$"
+              )
+
+          - alert: LinklyServiceUnavailable
+            expr: |
+              (
+                max by (namespace, deployment) (kube_deployment_spec_replicas)
+                -
+                max by (namespace, deployment) (kube_deployment_status_replicas_available)
+              )
+              * on (namespace, deployment)
+                group_left (team, service, environment)
+                linkly:deployment:info
+              > 0
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "{{ $labels.service }} has unavailable replicas"
+              description: "{{ $labels.service }} in {{ $labels.namespace }} has {{ $value }} unavailable replicas."
+
+          - alert: LinklyServiceRestarting
+            expr: |
+              max by (namespace, pod, container) (
+                increase(kube_pod_container_status_restarts_total[10m])
+              )
+              * on (namespace, pod)
+                group_left (team, service, environment)
+                linkly:pod:info
+              >= 3
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.service }} is restarting repeatedly"
+              description: "Container {{ $labels.container }} in pod {{ $labels.pod }} has restarted repeatedly within 10 minutes."
+
+          - alert: LinklyServiceHighCPU
+            expr: |
+              (
+                max by (namespace, pod, container) (
+                  rate(container_cpu_usage_seconds_total{
+                    job="kubelet",
+                    metrics_path="/metrics/cadvisor",
+                    container!="",
+                    container!="POD"
+                  }[5m])
+                )
+                /
+                (
+                  max by (namespace, pod, container) (
+                    kube_pod_container_resource_limits{resource="cpu"}
+                  ) > 0
+                )
+              )
+              * on (namespace, pod)
+                group_left (team, service, environment)
+                linkly:pod:info
+              > 0.8
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.service }} has high CPU usage"
+              description: "Container {{ $labels.container }} in pod {{ $labels.pod }} is using more than 80% of its CPU limit."
+
+          - alert: LinklyServiceHighMemory
+            expr: |
+              (
+                max by (namespace, pod, container) (
+                  container_memory_working_set_bytes{
+                    job="kubelet",
+                    metrics_path="/metrics/cadvisor",
+                    container!="",
+                    container!="POD"
+                  }
+                )
+                /
+                (
+                  max by (namespace, pod, container) (
+                    kube_pod_container_resource_limits{resource="memory"}
+                  ) > 0
+                )
+              )
+              * on (namespace, pod)
+                group_left (team, service, environment)
+                linkly:pod:info
+              > 0.8
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "{{ $labels.service }} has high memory usage"
+              description: "Container {{ $labels.container }} in pod {{ $labels.pod }} is using more than 80% of its memory limit."
+
 prometheus:
   enabled: true
 
