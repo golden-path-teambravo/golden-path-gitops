@@ -206,6 +206,48 @@ Squad Slack routing is tracked under TEAMBRAVO-90.
 SQS metrics collection is tracked separately under TEAMBRAVO-96.
 Queue-specific alert validation remains dependent on that integration.
 
+## Slack Alert Routing
+
+Alertmanager routes notifications using the team label supplied by
+the shared workload alert rules.
+
+| Team | Slack channel |
+|---|---|
+| links | #alerts-links |
+| analytics | #alerts-analytics |
+| accounts | #alerts-accounts |
+| growth | #alerts-growth |
+| integrations | #alerts-integrations |
+| mobile | #alerts-mobile |
+| Unknown or missing | #alerts-platform |
+
+Notifications include team, service, environment, namespace, severity
+and alert details. Recovery notifications are enabled for all receivers.
+
+Watchdog and InfoInhibitor notifications are routed to the null receiver.
+Existing alert inhibition rules are preserved.
+
+### Webhook Credentials
+
+Webhook URLs must be stored outside Git in the `slack-webhooks` Kubernetes
+Secret within the monitoring namespace.
+
+Alertmanager reads the credentials from mounted Secret files.
+
+The Secret must be provisioned before deploying the Slack routing
+configuration and recreated if the cluster is rebuilt.
+
+### Routing Validation
+
+Run the automated regression tests from the repository root:
+
+```bash
+bash platform/monitoring/tests/alertmanager-routes.sh
+```
+
+The suite validates configuration syntax, all six squad routes, fallback
+routing and internal alert exclusions without sending notifications.
+
 ## Related Tickets
 
 - [TEAMBRAVO-29](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-29/): Worker capacity assessment.
