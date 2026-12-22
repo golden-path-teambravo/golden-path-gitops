@@ -609,3 +609,254 @@ prometheus-node-exporter:
     requests:
       cpu: 25m
       memory: 64Mi
+
+# SQS monitoring (TEAMBRAVO-96).
+extraManifests:
+  - apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: sqs-monitoring
+      namespace: monitoring
+    automountServiceAccountToken: false
+
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: sqs-monitoring
+      namespace: monitoring
+    data:
+      config.yml: |
+        apiVersion: v1alpha1
+        sts-region: eu-west-2
+
+        static:
+          - name: linkly-hello-worker
+            namespace: AWS/SQS
+            regions: [eu-west-2]
+            dimensions:
+              - name: QueueName
+                value: linkly-hello-worker
+            customTags:
+              - {key: team, value: platform}
+              - {key: service, value: hello-worker}
+              - {key: environment, value: shared}
+              - {key: queue_type, value: main}
+            metrics: &mainMetrics
+              - name: ApproximateNumberOfMessagesVisible
+                statistics: [Maximum]
+                period: 60
+                length: 600
+                delay: 120
+                nilToZero: false
+              - name: ApproximateAgeOfOldestMessage
+                statistics: [Maximum]
+                period: 60
+                length: 600
+                delay: 120
+                nilToZero: false
+
+          - name: linkly-hello-worker-dlq
+            namespace: AWS/SQS
+            regions: [eu-west-2]
+            dimensions:
+              - name: QueueName
+                value: linkly-hello-worker-dlq
+            customTags:
+              - {key: team, value: platform}
+              - {key: service, value: hello-worker}
+              - {key: environment, value: shared}
+              - {key: queue_type, value: dlq}
+            metrics: &dlqMetrics
+              - name: ApproximateNumberOfMessagesVisible
+                statistics: [Maximum]
+                period: 60
+                length: 600
+                delay: 120
+                nilToZero: false
+
+          - name: linkly-access-test-dev
+            namespace: AWS/SQS
+            regions: [eu-west-2]
+            dimensions:
+              - name: QueueName
+                value: linkly-access-test-dev
+            customTags:
+              - {key: team, value: links}
+              - {key: service, value: access-test}
+              - {key: environment, value: dev}
+              - {key: queue_type, value: main}
+            metrics: *mainMetrics
+
+          - name: linkly-access-test-dev-dlq
+            namespace: AWS/SQS
+            regions: [eu-west-2]
+            dimensions:
+              - name: QueueName
+                value: linkly-access-test-dev-dlq
+            customTags:
+              - {key: team, value: links}
+              - {key: service, value: access-test}
+              - {key: environment, value: dev}
+              - {key: queue_type, value: dlq}
+            metrics: *dlqMetrics
+
+          - name: linkly-access-test-prod
+            namespace: AWS/SQS
+            regions: [eu-west-2]
+            dimensions:
+              - name: QueueName
+                value: linkly-access-test-prod
+            customTags:
+              - {key: team, value: links}
+              - {key: service, value: access-test}
+              - {key: environment, value: prod}
+              - {key: queue_type, value: main}
+            metrics: *mainMetrics
+
+          - name: linkly-access-test-prod-dlq
+            namespace: AWS/SQS
+            regions: [eu-west-2]
+            dimensions:
+              - name: QueueName
+                value: linkly-access-test-prod-dlq
+            customTags:
+              - {key: team, value: links}
+              - {key: service, value: access-test}
+              - {key: environment, value: prod}
+              - {key: queue_type, value: dlq}
+            metrics: *dlqMetrics
+
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: sqs-monitoring
+      namespace: monitoring
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: sqs-monitoring
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sqs-monitoring
+            team: platform
+            service: sqs-monitoring
+            environment: shared
+          annotations:
+            # Increment when the exporter configuration changes.
+            platform.linkly.internal/config-revision: "1"
+        spec:
+          serviceAccountName: sqs-monitoring
+          automountServiceAccountToken: false
+
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+
+          containers:
+            - name: yace
+              # YACE v0.69.0
+              image: quay.io/prometheuscommunity/yet-another-cloudwatch-exporter@sha256:1b942d8b5bacf5a585511206901c1febb9843c7f191aa77662be7688551bdaed
+              imagePullPolicy: IfNotPresent
+
+              args:
+                - --config.file=/etc/yace/config.yml
+                - --scraping-interval=60
+                - --disable-account-alias-lookup
+
+              env:
+                - name: AWS_REGION
+                  value: eu-west-2
+                - name: AWS_EC2_METADATA_DISABLED
+                  value: "true"
+
+              ports:
+                - name: metrics
+                  containerPort: 5000
+
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 200m
+                  memory: 256Mi
+
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+
+              readinessProbe:
+                httpGet:
+                  path: /healthz
+                  port: metrics
+                periodSeconds: 10
+
+              livenessProbe:
+                httpGet:
+                  path: /healthz
+                  port: metrics
+                periodSeconds: 30
+
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/yace
+                  readOnly: true
+
+          volumes:
+            - name: config
+              configMap:
+                name: sqs-monitoring
+
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: sqs-monitoring
+      namespace: monitoring
+      labels:
+        app.kubernetes.io/name: sqs-monitoring
+    spec:
+      type: ClusterIP
+      selector:
+        app.kubernetes.io/name: sqs-monitoring
+      ports:
+        - name: metrics
+          port: 5000
+          targetPort: metrics
+
+  - apiVersion: monitoring.coreos.com/v1
+    kind: ServiceMonitor
+    metadata:
+      name: sqs-monitoring
+      namespace: monitoring
+      labels:
+        release: monitoring
+    spec:
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: sqs-monitoring
+      endpoints:
+        - port: metrics
+          path: /metrics
+          interval: 60s
+          scrapeTimeout: 30s
+          metricRelabelings:
+            - sourceLabels: [custom_tag_team]
+              regex: "(.+)"
+              targetLabel: team
+            - sourceLabels: [custom_tag_service]
+              regex: "(.+)"
+              targetLabel: service
+            - sourceLabels: [custom_tag_environment]
+              regex: "(.+)"
+              targetLabel: environment
+            - sourceLabels: [custom_tag_queue_type]
+              regex: "(.+)"
+              targetLabel: queue_type
