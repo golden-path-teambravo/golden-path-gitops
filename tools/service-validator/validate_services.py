@@ -26,6 +26,10 @@ What it checks:
              helm template); rendered objects are only the approved kinds, in the
              destination namespace, with unique identities per namespace, and
              every Deployment uses its own service's ServiceAccount
+  exposure   rendered Services are ClusterIP with no external addresses or load
+             balancer settings, and Ingresses use class traefik and only hosts the
+             squad owns in that environment (the same rules as the admission
+             policies in golden-path kubernetes/platform/admission)
 """
 
 import argparse
@@ -46,6 +50,11 @@ OBJECT_NAME_MAX = 63    # Application names are kept to a label's length
 # The kinds the dev and prod AppProjects allow (kubernetes/argocd/projects in golden-path).
 ALLOWED_KINDS = {("", "Service"), ("", "ServiceAccount"), ("apps", "Deployment"), ("networking.k8s.io", "Ingress")}
 UNSAFE_KEYS = (("nameOverride",), ("fullnameOverride",), ("serviceAccount", "name"))
+# Hosts a squad owns: <service>.<squad>.dev.<domain> in dev, <service>.<squad>.<domain> in prod.
+DOMAIN = "project-hub.click"
+LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+LB_FIELDS = ("externalIPs", "loadBalancerIP", "loadBalancerClass", "loadBalancerSourceRanges")
+LB_ANNOTATIONS = ("service.beta.kubernetes.io/", "service.kubernetes.io/")
 TOKEN_RE = re.compile(r"\{\{\s*(index \.path\.segments (\d+)|\.path\.(basename|path|filename))\s*\}\}")
 
 
@@ -244,6 +253,44 @@ def helm_render(helm, root, squad, service, env, path, f):
     return [d for d in yaml.safe_load_all(p.stdout) if d]
 
 
+def owned_host(host, squad, env):
+    suffix = f".{squad}.dev.{DOMAIN}" if env == "dev" else f".{squad}.{DOMAIN}"
+    return isinstance(host, str) and host.endswith(suffix) and bool(LABEL_RE.match(host[: -len(suffix)]))
+
+
+def check_exposure(obj, squad, env, path, f):
+    kind = obj.get("kind", "")
+    md = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    where = f"{kind}/{md.get('name', '')}"
+    annotations = md.get("annotations") or {}
+    if kind == "Service":
+        if spec.get("type", "ClusterIP") != "ClusterIP":
+            f.add("exposure", path, f"{where} is type {spec.get('type')}; Services must be ClusterIP (use the traefik Ingress)")
+        for field in LB_FIELDS:
+            if spec.get(field):
+                f.add("exposure", path, f"{where} sets spec.{field}, which is not allowed")
+        for key in sorted(annotations):
+            if key.startswith(LB_ANNOTATIONS):
+                f.add("exposure", path, f"{where} has load balancer annotation {key}")
+    elif kind == "Ingress":
+        if spec.get("ingressClassName") != "traefik":
+            f.add("exposure", path, f"{where} must set ingressClassName traefik")
+        for key in sorted(annotations):
+            if key == "kubernetes.io/ingress.class" or key.startswith("external-dns.alpha.kubernetes.io/"):
+                f.add("exposure", path, f"{where} has annotation {key}, which is not allowed")
+        if spec.get("defaultBackend"):
+            f.add("exposure", path, f"{where} sets defaultBackend, which is not allowed")
+        rules = spec.get("rules") or []
+        hosts = [r.get("host") for r in rules] + [h for t in spec.get("tls") or [] for h in (t.get("hosts") or [])]
+        want = f"<service>.{squad}.dev.{DOMAIN}" if env == "dev" else f"<service>.{squad}.{DOMAIN}"
+        if not rules:
+            f.add("exposure", path, f"{where} has no rules")
+        for host in hosts:
+            if not owned_host(host, squad, env):
+                f.add("exposure", path, f"{where} host {host!r} is not owned by {squad} in {env} (expected {want})")
+
+
 def check_render(helm, root, services, loaded, f):
     owners = {}
     for (squad, service), files in sorted(services.items()):
@@ -263,6 +310,7 @@ def check_render(helm, root, services, loaded, f):
                 name = md.get("name", "")
                 if (group, kind) not in ALLOWED_KINDS:
                     f.add("render", path, f"renders {kind} ({group or 'core'}), which the AppProjects do not allow")
+                check_exposure(o, squad, env, path, f)
                 if md.get("namespace") not in (None, ns):
                     f.add("render", path, f"{kind}/{name} sets namespace {md.get('namespace')}, not {ns}")
                 owners.setdefault((ns, group, kind, name), []).append(path)

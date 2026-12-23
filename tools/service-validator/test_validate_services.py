@@ -157,7 +157,36 @@ case("the collision is reported in the namespace where it happens",{**dev("growt
      contains=["in growth-dev"])
 case("a name used only in different environments does not collide", {**dev("links", "web-service"), **prod("links", "web-service"), **dev("mobile", "web"), **prod("mobile", "web")}, [])
 case("the same pair in different squads does not collide", {**dev("links", "web"), **dev("growth", "web-service")}, [])
-case("ingress enabled renders an allowed kind", dev("links", "web", extra="ingress:\n  enabled: true\n"), [])
+
+
+def ing(host, more=""):
+    return f"ingress:\n  enabled: true\n  hosts:\n    - host: {host}\n      paths: [{{path: /, pathType: Prefix}}]\n{more}"
+
+
+print("== exposure (same rules as the golden-path admission policies)")
+case("ingress with an owned dev host", dev("links", "web", extra=ing("web.links.dev.project-hub.click")), [])
+case("ingress with an owned prod host", {**dev("links", "web"), **prod("links", "web", extra=ing("web.links.project-hub.click"))}, [])
+case("ingress with an owned host and TLS", dev("links", "web", extra=ing("web.links.dev.project-hub.click",
+     "  tls: [{hosts: [web.links.dev.project-hub.click], secretName: web-tls}]\n")), [])
+case("ingress with the chart's default host", dev("links", "web", extra="ingress:\n  enabled: true\n"), ["exposure"],
+     contains=["'chart-example.local' is not owned by links in dev"])
+case("another squad's host", dev("links", "web", extra=ing("web.accounts.dev.project-hub.click")), ["exposure"])
+case("prod host in dev values", dev("links", "web", extra=ing("web.links.project-hub.click")), ["exposure"])
+case("dev host in prod values", {**dev("links", "web"), **prod("links", "web", extra=ing("web.links.dev.project-hub.click"))}, ["exposure"])
+case("squad-level host", dev("links", "web", extra=ing("links.dev.project-hub.click")), ["exposure"])
+case("two labels before the squad", dev("links", "web", extra=ing("a.b.links.dev.project-hub.click")), ["exposure"])
+case("wildcard host", dev("links", "web", extra=ing("'*.links.dev.project-hub.click'")), ["exposure"])
+case("foreign TLS host", dev("links", "web", extra=ing("web.links.dev.project-hub.click",
+     "  tls: [{hosts: [web.accounts.dev.project-hub.click], secretName: x}]\n")), ["exposure"])
+case("another ingress class", dev("links", "web", extra=ing("web.links.dev.project-hub.click", "  className: alb\n")), ["exposure"])
+case("legacy class annotation", dev("links", "web", extra=ing("web.links.dev.project-hub.click",
+     "  annotations: {kubernetes.io/ingress.class: traefik}\n")), ["exposure"])
+case("external-dns annotation", dev("links", "web", extra=ing("web.links.dev.project-hub.click",
+     "  annotations: {external-dns.alpha.kubernetes.io/hostname: web.accounts.dev.project-hub.click}\n")), ["exposure"])
+case("Service type LoadBalancer", dev("links", "web", extra="service:\n  type: LoadBalancer\n"), ["exposure"],
+     contains=["is type LoadBalancer"])
+case("Service type NodePort", dev("links", "web", extra="service:\n  type: NodePort\n"), ["exposure"])
+case("Service type ClusterIP (explicit) is allowed", dev("links", "web", extra="service:\n  type: ClusterIP\n"), [])
 
 print("== ApplicationSet simulation")
 case("pre-81 generator: hyphenated squad collides with a hyphenated service",

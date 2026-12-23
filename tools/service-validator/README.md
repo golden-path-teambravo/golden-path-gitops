@@ -31,6 +31,7 @@ the same version. `--no-render` skips the render checks and says so. Exit codes:
 | No `nameOverride`, `fullnameOverride` or `serviceAccount.name`, and every Deployment uses the ServiceAccount its own service creates | `unsafe-override` | These let a service take another service's resource names or ServiceAccount, and with it any Pod Identity role bound to that account |
 | A `values-prod.yaml` has a `values-dev.yaml` beside it | `prod-without-dev` | Agreed team rule: prod only for services that exist in dev |
 | The Application names the ApplicationSets generate are unique, simulated for Argo CD's default and stricter file matching | `duplicate-app` | Argo CD stops updating every Application in a name collision |
+| Rendered Services are `ClusterIP` with no `externalIPs`, load balancer fields or `service.beta.kubernetes.io/`/`service.kubernetes.io/` annotations; rendered Ingresses use `ingressClassName: traefik`, no legacy class or external-dns annotations, no `defaultBackend`, and only hosts `<service>.<squad>.dev.project-hub.click` (dev) or `<service>.<squad>.project-hub.click` (prod) | `exposure` | The same rules as the cluster's admission policies (golden-path `kubernetes/platform/admission`), reported on the PR instead of at sync time |
 | Rendered with the real chart (`helm template <service> charts/service --namespace <squad>-<env>`): only the four approved kinds, nothing in another namespace, and no two services render the same kind and name in one namespace | `render`, `duplicate-resource` | For example, services `web` and `web-service` both render `web-service`, because the chart adds `-service` only when the release name does not already contain it |
 
 The Application names come from a simulation of Argo CD's Git file generator,
@@ -47,5 +48,6 @@ are real Helm output.
 | One resource managed by only one Application | Argo CD: `FailOnSharedResource=true`, but only for objects already managed by another Application, and the first to sync wins. Not an ownership boundary | Partly enforced |
 | Layout, names, digest format, overrides, prod needs dev, unique names and resources | This validator only | **Not enforced until it is a required check** |
 | A squad's folder changed only by that squad or the platform team | Nothing yet (needs CODEOWNERS and a code-owner review rule) | **Not enforced** |
-| An Ingress host used by only one service | Nothing yet | **Not enforced** |
+| Services ClusterIP only, Ingress hosts owned by the squad and environment | Admission policies `service-exposure` and `ingress-hostnames` (golden-path `kubernetes/platform/admission`), once applied by the platform bootstrap | Enforced at admission; this validator reports it earlier |
+| An Ingress host used by only one service of a squad | Nothing yet | **Not enforced** |
 | Images only from an approved registry | Nothing yet (the validator checks only the digest form) | **Not enforced** |
