@@ -1,7 +1,7 @@
 replicaCount: 1
 image:
   repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/rowaida-demo
-  digest: sha256:26ee7c66d240390d22e952f447e60d2c5b3bad922202a101354577f1e9c9a8e6
+  digest: "sha256:014c74cc0aff975e2a12cf70bf8ab16af9024094692c53c935880fa4b84b34bc"
 podLabels:
   service: rowaida-demo
   team: mobile
