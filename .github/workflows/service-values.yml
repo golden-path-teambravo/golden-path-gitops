@@ -1,0 +1,113 @@
+name: Service Values
+
+# Runs the service validator on every pull request to main (TEAMBRAVO-115).
+# The validator itself always comes from main (the PR's base commit), so a
+# pull request cannot change the rules it is checked against. The services,
+# chart and ApplicationSets come from the PR's exact head commit, which is the
+# commit any approval and merge apply to.
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: service-values-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  # Same Helm version as Argo CD v3.6.6. Update both values together.
+  HELM_VERSION: v4.3.3
+  HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+
+jobs:
+  validate:
+    name: Validate service values
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Trusted Validator
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Checkout Proposed Change
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: proposed
+          persist-credentials: false
+
+      - name: Install Helm
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/helm.tgz" \
+            "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tgz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/helm.tgz" -C "$RUNNER_TEMP" linux-amd64/helm
+          echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
+
+      - name: Install PyYAML
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet \
+            -r trusted/tools/image-promotion/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Validate Services
+        run: python3 trusted/tools/service-validator/validate_services.py proposed
+
+  tool-tests:
+    name: Tool tests
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Proposed Change
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install Helm
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/helm.tgz" \
+            "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tgz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/helm.tgz" -C "$RUNNER_TEMP" linux-amd64/helm
+          echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
+
+      - name: Install PyYAML
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet \
+            -r tools/image-promotion/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Test Service Validator
+        run: python3 tools/service-validator/test_validate_services.py .
+
+      - name: Test Validation Workflow
+        run: python3 tools/service-validator/test_workflow.py .
+
+      - name: Test Promotion Approval
+        working-directory: tools/image-promotion
+        run: python3 -m unittest test_check_approval -v
