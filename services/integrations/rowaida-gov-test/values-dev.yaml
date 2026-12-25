@@ -1,7 +1,7 @@
 replicaCount: 1
 image:
   repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/rowaida-gov-test
-  digest: sha256:a7ab3020bcf11197ce6a545c1abe947c6cd60da55edb60de3965f4ed98a67e8c
+  digest: "sha256:7033c94f23f7f8a2e3d027fea2a06b51f9d388fd4dc5cf62271cff1120adc19d"
 podLabels:
   service: rowaida-gov-test
   team: integrations
