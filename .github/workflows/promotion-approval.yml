@@ -20,10 +20,6 @@ permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: promotion-approval-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   approval:
     name: Independent promotion approval

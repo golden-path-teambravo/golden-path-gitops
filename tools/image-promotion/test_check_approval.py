@@ -1,4 +1,7 @@
 import unittest
+from pathlib import Path
+
+import yaml
 from copy import deepcopy
 from unittest.mock import patch
 
@@ -251,6 +254,16 @@ class TestRegistration(unittest.TestCase):
         with patch("check_approval.api", side_effect=api):
             with self.assertRaisesRegex(ValueError, "changed during"):
                 check_approval(self.repo, 28, HEAD_SHA)
+
+
+class TestApprovalWorkflowConcurrency(unittest.TestCase):
+    def test_review_event_cannot_cancel_required_pull_request_check(self):
+        path = Path(__file__).resolve().parents[2] / ".github/workflows/promotion-approval.yml"
+        workflow = yaml.safe_load(path.read_text())
+        self.assertNotIn("concurrency", workflow)
+        self.assertNotIn("concurrency", workflow["jobs"]["approval"])
+        self.assertEqual(workflow["jobs"]["approval"]["name"], "Independent promotion approval")
+        self.assertEqual(workflow["permissions"], {"contents": "read", "pull-requests": "read"})
 
 
 if __name__ == "__main__":
