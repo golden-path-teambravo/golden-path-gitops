@@ -1,0 +1,31 @@
+replicaCount: 1
+image:
+  repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/rowaida-gov-test
+  digest: sha256:a7ab3020bcf11197ce6a545c1abe947c6cd60da55edb60de3965f4ed98a67e8c
+podLabels:
+  service: rowaida-gov-test
+  team: integrations
+  environment: dev
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+containerPort: 8080
+service:
+  enabled: true
+  type: ClusterIP
+  port: 80
+env:
+- name: PORT
+  value: '8080'
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
