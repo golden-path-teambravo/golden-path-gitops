@@ -17,6 +17,10 @@ import yaml
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", ".."))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "service-values.yml")
+CODEOWNERS = os.path.join(ROOT, ".github", "CODEOWNERS")
+# A pull request runs its own copy of the workflow, so these paths need an
+# owner's review before a change to them can merge.
+GUARDED = ("/.github/", "/tools/")
 PINNED_ACTION = re.compile(r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$")
 results = []
 
@@ -177,6 +181,32 @@ cases = [
 for change, description in cases:
     weaker = weaken(wf, change)
     check(not all(ok for ok, _ in rules(weaker)), f"fails for {description}")
+
+print("== the workflow and its tests need an owner's review to change")
+
+
+def owned_paths(text):
+    """Map each CODEOWNERS pattern to its owners (last matching rule wins in GitHub)."""
+    rules = {}
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            pattern, *owners = line.split()
+            rules[pattern] = owners
+    return rules
+
+
+def guarded(text):
+    rules = owned_paths(text)
+    return all(rules.get(path) and all(o.startswith("@") for o in rules[path]) for path in GUARDED)
+
+
+codeowners = open(CODEOWNERS).read() if os.path.exists(CODEOWNERS) else ""
+check(guarded(codeowners), "CODEOWNERS gives /.github/ and /tools/ an owner")
+for path in GUARDED:
+    weaker = "\n".join(l for l in codeowners.splitlines() if not l.startswith(path))
+    check(not guarded(weaker), f"fails if {path} has no owner")
+check(not guarded(codeowners + "\n/.github/\n"), "fails if a later rule removes the owner")
 
 print(f"\n{sum(results)} passed, {len(results) - sum(results)} failed")
 sys.exit(0 if all(results) else 1)

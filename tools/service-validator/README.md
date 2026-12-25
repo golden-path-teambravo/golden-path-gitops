@@ -14,6 +14,7 @@ CODEOWNERS file is planned separately.
 | The validator is checked out from the PR's base commit (`main`), the files it checks from the PR's exact head commit | A pull request cannot change the rules it is checked against. A change to the validator therefore takes effect after it merges, so change the validator in its own pull request first |
 | The token can only read, and no checkout keeps it on disk | The job runs code from the pull request |
 | Helm is pinned to v4.3.3 and its download checked against a sha256 checksum | Same Helm as Argo CD, and a changed download stops the job |
+| `/.github/` and `/tools/` have a code owner (`.github/CODEOWNERS`), and branch protection requires code owner review | A pull request runs its own copy of this workflow, so without an owner's review it could replace the check with one that always passes |
 | The render checks always run | They catch problems the layout checks cannot see |
 
 The **Tool tests** job runs this folder's tests, `test_workflow.py` (which
