@@ -1,10 +1,24 @@
 # Service layout validator
 
 `validate_services.py` checks the `services/` folder before it reaches Argo CD
-(TEAMBRAVO-81). It is a **validation tool, not an enforcement point**: nothing
-stops a pull request that fails it until it runs as a required check on `main`.
-That CI check and a CODEOWNERS file are planned separately; this folder adds no
-workflow and changes no repository settings.
+(TEAMBRAVO-81). The `Service Values` workflow
+(`.github/workflows/service-values.yml`, TEAMBRAVO-115) runs it on every pull
+request to `main` as the check **Validate service values**. It blocks a merge
+only once an organisation owner makes that check required on `main`. A
+CODEOWNERS file is planned separately.
+
+## In CI
+
+| Rule | Why |
+|---|---|
+| The validator is checked out from the PR's base commit (`main`), the files it checks from the PR's exact head commit | A pull request cannot change the rules it is checked against. A change to the validator therefore takes effect after it merges, so change the validator in its own pull request first |
+| The token can only read, and no checkout keeps it on disk | The job runs code from the pull request |
+| Helm is pinned to v4.3.3 and its download checked against a sha256 checksum | Same Helm as Argo CD, and a changed download stops the job |
+| `/.github/` and `/tools/` have a code owner (`.github/CODEOWNERS`), and branch protection requires code owner review | A pull request runs its own copy of this workflow, so without an owner's review it could replace the check with one that always passes |
+| The render checks always run | They catch problems the layout checks cannot see |
+
+The **Tool tests** job runs this folder's tests, `test_workflow.py` (which
+fails if any rule above is weakened) and the promotion approval tests.
 
 ## Running
 
@@ -12,6 +26,7 @@ workflow and changes no repository settings.
 pip install pyyaml          # Python 3.9 or later
 python tools/service-validator/validate_services.py .
 python tools/service-validator/test_validate_services.py
+python tools/service-validator/test_workflow.py
 ```
 
 Helm is needed for the render checks. Argo CD v3.6.6 uses Helm 4.3.3, so use
@@ -46,7 +61,7 @@ are real Helm output.
 | Only Deployment, Service, ServiceAccount and Ingress | Argo CD: AppProject resource lists | Enforced |
 | Only the six squad folders, one folder deep | Argo CD: ApplicationSet paths and the stricter file matching set by the bootstrap | Enforced |
 | One resource managed by only one Application | Argo CD: `FailOnSharedResource=true`, but only for objects already managed by another Application, and the first to sync wins. Not an ownership boundary | Partly enforced |
-| Layout, names, digest format, overrides, prod needs dev, unique names and resources | This validator only | **Not enforced until it is a required check** |
+| Layout, names, digest format, overrides, prod needs dev, unique names and resources | This validator, run on every PR by the `Service Values` workflow | **Reported on every PR; not enforced until it is a required check** |
 | A squad's folder changed only by that squad or the platform team | Nothing yet (needs CODEOWNERS and a code-owner review rule) | **Not enforced** |
 | Services ClusterIP only, Ingress hosts owned by the squad and environment | Admission policies `service-exposure` and `ingress-hostnames` (golden-path `kubernetes/platform/admission`), once applied by the platform bootstrap | Enforced at admission; this validator reports it earlier |
 | An Ingress host used by only one service of a squad | Nothing yet | **Not enforced** |

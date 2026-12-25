@@ -1,0 +1,6 @@
+# Changes to the checks that guard main need review from an owner
+# (TEAMBRAVO-115). The "Validate service values" workflow runs the version in
+# the pull request, so without this a pull request could weaken the check that
+# is meant to stop it. Branch protection must require code owner review.
+/.github/ @EidAbokor1 @j166a
+/tools/ @EidAbokor1 @j166a
