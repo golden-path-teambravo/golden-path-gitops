@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 
 import argparse
+import base64
 import json
 import re
 import subprocess
 from urllib.parse import quote
 
+import yaml
 
 APP_BOT = "teambravo-gitops[bot]"
 
@@ -15,11 +17,54 @@ REVIEW_STATES = {
     "DISMISSED",
 }
 
-
 def require(condition, message):
     if not condition:
         raise ValueError(message)
 
+def file_paths(file):
+    """The new path, plus the old one for renames.
+
+    GitHub reports a rename as filename (new path) and previous_filename (old
+    path). Checking both means a protected file moved out of its folder is
+    still treated as a protected change.
+    """
+    return [
+        path for path in (file.get("filename"), file.get("previous_filename"))
+        if path
+    ]
+
+def is_prod_file(file):
+    return any(
+        path.startswith("services/") and path.endswith("/values-prod.yaml")
+        for path in file_paths(file)
+    )
+
+def is_chart_file(file):
+    return any(path.startswith("charts/") for path in file_paths(file))
+
+def check_rendered_images(base_images, head_images):
+    """A person's PR must not change any rendered prod image.
+
+    The images come from rendering the shared chart for every prod service at
+    the base and at the PR head (render_prod_images.py), so an image change is
+    caught whether it comes from a values file or from the chart itself.
+    Removing a prod service is allowed; adding one is not.
+    """
+    require(
+        isinstance(base_images, dict) and isinstance(head_images, dict),
+        "Rendered prod images are required",
+    )
+
+    for service, images in head_images.items():
+        require(
+            service in base_images,
+            f"{service}: new prod services come only from the platform's registration",
+        )
+        require(
+            images == base_images[service],
+            f"{service}: rendered prod images change from {base_images[service]} to {images}; "
+            "prod images change only through the promotion workflow",
+        )
 
 def api(path, paginated=False):
     command = ["gh", "api", path]
@@ -35,7 +80,6 @@ def api(path, paginated=False):
         return [item for page in result for item in page]
 
     return result
-
 
 def read_requester(commit):
     signature = commit.get("signature") or {}
@@ -61,7 +105,6 @@ def read_requester(commit):
     )
 
     return int(matches[0])
-
 
 def independent_approval(reviews, requester_id, head_sha, permission):
     latest = {}
@@ -92,7 +135,6 @@ def independent_approval(reviews, requester_id, head_sha, permission):
             return True
 
     return False
-
 
 def get_commit(repo, head_sha):
     owner, name = repo.split("/", 1)
@@ -134,7 +176,6 @@ def get_commit(repo, head_sha):
 
     return result["data"]["repository"]["object"]
 
-
 def is_initial_registration(pr, files):
     """Only the App's single-service, added-only dev/prod pair qualifies."""
     if pr["head"]["ref"].startswith("ci/promote/"):
@@ -153,8 +194,49 @@ def is_initial_registration(pr, files):
         and all(file["status"] == "added" for file in files)
     )
 
+def prod_digest(repo, path, ref):
+    """image.digest in one prod values file at a commit."""
+    result = api(f"repos/{repo}/contents/{quote(path)}?ref={ref}")
+    values = yaml.safe_load(base64.b64decode(result["content"]).decode("utf-8"))
+    image = (values or {}).get("image") if isinstance(values, dict) else None
+    return image.get("digest") if isinstance(image, dict) else None
 
-def check_approval(repo, number, expected_head):
+def check_human_prod_change(repo, pr, prod_files):
+    """A person's PR may change prod configuration but never a prod image.
+
+    Prod changes deploy automatically once merged (TEAMBRAVO-119), so this is
+    the gate. New prod services come only from the platform's registration PR
+    and new prod images only from the signed promotion workflow. A person may
+    change other prod settings (replicas, resources...) or remove a prod values
+    file, with an independent approval of the latest commit.
+    """
+    require(
+        not pr["head"]["ref"].startswith("ci/promote/"),
+        "Only the promotion workflow may use ci/promote/ branches",
+    )
+    require(
+        pr["head"]["repo"]["full_name"] == repo,
+        "Prod changes must come from a branch in the GitOps repository",
+    )
+
+    for file in prod_files:
+        path = file["filename"]
+        status = file["status"]
+
+        if status == "removed":
+            continue
+
+        require(
+            status == "modified",
+            f"{path}: new or renamed prod values files come only from the platform's registration",
+        )
+        require(
+            prod_digest(repo, path, pr["base"]["sha"])
+            == prod_digest(repo, path, pr["head"]["sha"]),
+            f"{path}: prod image digests change only through the promotion workflow",
+        )
+
+def check_approval(repo, number, expected_head, base_images=None, head_images=None):
     endpoint = f"repos/{repo}/pulls/{number}"
     pr = api(endpoint)
 
@@ -168,28 +250,45 @@ def check_approval(repo, number, expected_head):
 
     files = api(f"{endpoint}/files", paginated=True)
 
-    prod_files = [
-        file for file in files
-        if file["filename"].startswith("services/")
-        and file["filename"].endswith("/values-prod.yaml")
-    ]
+    # Both the new and the old path count, so a protected file renamed out of
+    # services/ or charts/ is still a protected change.
+    prod_files = [file for file in files if is_prod_file(file)]
 
-    if not branch.startswith("ci/promote/") and not prod_files:
+    # The shared chart renders every prod service, and prod syncs
+    # automatically after merge (TEAMBRAVO-119), so a chart change needs the
+    # same independent approval as a prod values change.
+    chart_files = [file for file in files if is_chart_file(file)]
+
+    if not branch.startswith("ci/promote/") and not prod_files and not chart_files:
         print("Not a production promotion")
         return
 
-    require(
-        pr["user"]["login"] == APP_BOT,
-        "Promotion PR must be created by the approved GitHub App",
-    )
+    login = pr["user"]["login"]
+    human = pr["user"].get("type") != "Bot" and not login.endswith("[bot]")
+    registration = False
 
-    require(
-        pr["head"]["repo"]["full_name"] == repo,
-        "Promotion branch must belong to the GitOps repository",
-    )
+    if human:
+        check_human_prod_change(repo, pr, prod_files)
+        # A chart edit can change the image prod runs without touching any
+        # values file, so compare the rendered images, not just the values.
+        check_rendered_images(base_images, head_images)
+        requester_id = pr["user"]["id"]
+    else:
+        require(
+            pr["user"]["login"] == APP_BOT,
+            "Promotion PR must be created by the approved GitHub App",
+        )
 
-    registration = is_initial_registration(pr, files)
-    if registration:
+        require(
+            pr["head"]["repo"]["full_name"] == repo,
+            "Promotion branch must belong to the GitOps repository",
+        )
+
+        registration = is_initial_registration(pr, files)
+
+    if human:
+        pass  # requester_id is the PR author, set above
+    elif registration:
         # Initial registration uses the App's normal PR review, not the signed
         # requester trailer that only the promotion workflow produces.
         requester_id = pr["user"]["id"]
@@ -232,23 +331,40 @@ def check_approval(repo, number, expected_head):
         "PR head changed during approval verification",
     )
 
-    print("Initial registration approval verified" if registration
-          else "Independent promotion approval verified")
-
+    if human:
+        print("Independent approval of the prod configuration change verified")
+    else:
+        print("Initial registration approval verified" if registration
+              else "Independent promotion approval verified")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True)
     parser.add_argument("--pr", required=True, type=int)
     parser.add_argument("--head", required=True)
+    # Optional so the workflow on main can keep calling this before it renders
+    # images. A person's prod or chart change without them fails closed.
+    parser.add_argument("--base-images",
+                        help="JSON from render_prod_images.py at the base commit")
+    parser.add_argument("--head-images",
+                        help="JSON from render_prod_images.py at the PR head")
     args = parser.parse_args()
 
+    def load_images(path):
+        if path is None:
+            return None
+        with open(path) as images:
+            return json.load(images)
+
     try:
-        check_approval(args.repo, args.pr, args.head)
+        base_images = load_images(args.base_images)
+        head_images = load_images(args.head_images)
+        check_approval(args.repo, args.pr, args.head, base_images, head_images)
     except (
         ValueError,
         KeyError,
         TypeError,
+        OSError,
         subprocess.CalledProcessError,
     ) as error:
         parser.exit(1, f"Error: {error}\n")
