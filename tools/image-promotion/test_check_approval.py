@@ -569,6 +569,84 @@ class TestChartOnlyImageChangeRendered(unittest.TestCase):
         base, head = self.render_head(lambda original: original)
         check_rendered_images(base, head)
 
+WORKFLOW = ROOT / ".github" / "workflows" / "promotion-approval.yml"
+PROD_APPLICATIONSET = ROOT / "argocd" / "applicationsets" / "prod-services.yaml"
+
+
+class TestApprovalWorkflowRunsForEveryPR(unittest.TestCase):
+    """TEAMBRAVO-119: prod syncs after merge, so every PR goes through the check."""
+
+    def setUp(self):
+        self.steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["approval"]["steps"]
+
+    def step(self, name):
+        return next(step for step in self.steps if step.get("name") == name)
+
+    def test_no_step_is_skipped_for_people(self):
+        for step in self.steps:
+            self.assertNotIn("if", step, step.get("name"))
+        self.assertNotIn("Standard Pull Request", [step.get("name") for step in self.steps])
+
+    def test_tooling_comes_from_the_base_commit(self):
+        checkout = self.step("Checkout Trusted Approval Tooling")
+        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
+        self.assertNotIn("path", checkout["with"])
+
+    def test_pr_files_are_checked_out_aside_without_credentials(self):
+        checkout = self.step("Checkout Pull Request Files")
+        self.assertEqual(checkout["with"]["path"], "pr-head")
+        self.assertIs(checkout["with"]["persist-credentials"], False)
+
+    def test_render_step_has_no_token(self):
+        self.assertNotIn("env", self.step("Render Prod Images"))
+
+    def test_both_renders_use_the_base_capabilities(self):
+        script = self.step("Render Prod Images")["run"]
+        self.assertIn("capabilities=argocd/applicationsets/prod-services.yaml", script)
+        self.assertEqual(script.count('--capabilities "$capabilities"'), 2)
+        self.assertNotIn("pr-head/argocd", script)
+
+    def test_helm_is_pinned_and_checked(self):
+        env = yaml.safe_load(WORKFLOW.read_text())["env"]
+        self.assertRegex(env["HELM_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(env["HELM_SHA256"], r"^[0-9a-f]{64}$")
+        self.assertIn("sha256sum --check --strict", self.step("Install Helm")["run"])
+
+    def test_same_helm_as_the_service_validator(self):
+        validator = yaml.safe_load((WORKFLOW.parent / "service-values.yml").read_text())["env"]
+        env = yaml.safe_load(WORKFLOW.read_text())["env"]
+        self.assertEqual(
+            (env["HELM_VERSION"], env["HELM_SHA256"]),
+            (validator["HELM_VERSION"], validator["HELM_SHA256"]),
+        )
+
+    def test_check_gets_both_rendered_image_files(self):
+        script = self.step("Verify Independent Approval")["run"]
+        self.assertIn('--base-images "$RUNNER_TEMP/base-images.json"', script)
+        self.assertIn('--head-images "$RUNNER_TEMP/head-images.json"', script)
+
+
+class TestProdApplicationSet(unittest.TestCase):
+    """TEAMBRAVO-119: automatic prod sync, rendered with pinned capabilities."""
+
+    def setUp(self):
+        self.spec = yaml.safe_load(PROD_APPLICATIONSET.read_text())["spec"]["template"]["spec"]
+
+    def test_prod_syncs_automatically_without_self_heal_or_prune(self):
+        self.assertEqual(
+            self.spec["syncPolicy"]["automated"],
+            {"enabled": True, "selfHeal": False, "prune": False},
+        )
+
+    def test_capabilities_are_pinned_for_argo_cd_and_the_check(self):
+        from render_prod_images import capabilities
+        kube_version, api_versions = capabilities(PROD_APPLICATIONSET)
+        self.assertEqual(kube_version, "1.36.0")
+        for needed in ("v1/Service", "v1/ServiceAccount", "apps/v1/Deployment",
+                       "networking.k8s.io/v1/Ingress"):
+            self.assertIn(needed, api_versions)
+
+
 class TestApprovalWorkflowConcurrency(unittest.TestCase):
     def test_review_event_cannot_cancel_required_pull_request_check(self):
         path = Path(__file__).resolve().parents[2] / ".github/workflows/promotion-approval.yml"

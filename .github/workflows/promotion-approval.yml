@@ -20,6 +20,12 @@ permissions:
   contents: read
   pull-requests: read
 
+env:
+  # Same Helm version as Argo CD v3.6.6 (and service-values.yml). Update all
+  # three together.
+  HELM_VERSION: v4.3.3
+  HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+
 jobs:
   approval:
     name: Independent promotion approval
@@ -29,19 +35,43 @@ jobs:
     if: github.event.pull_request.base.ref == 'main'
 
     steps:
+      # Every pull request is checked (TEAMBRAVO-119). Prod syncs automatically
+      # after merge, so a person's PR that touches values-prod.yaml must pass
+      # the same gate; PRs that do not touch prod pass straight away.
       - name: Checkout Trusted Approval Tooling
-        if: >-
-          github.event.pull_request.user.type == 'Bot' ||
-          startsWith(github.event.pull_request.head.ref, 'ci/promote/')
         uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
 
+      # The PR's files are only read and rendered with helm template, never
+      # run, and the next step has no token.
+      - name: Checkout Pull Request Files
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr-head
+          persist-credentials: false
+
+      - name: Install Helm
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/helm.tgz" \
+            "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tgz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/helm.tgz" -C "$RUNNER_TEMP" linux-amd64/helm
+          echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
+
+      # A chart edit can change the image prod runs without touching any
+      # values file, so the check compares the rendered images. Both renders
+      # use the Kubernetes and API versions pinned in the base commit's prod
+      # ApplicationSet, the same ones Argo CD uses, never the PR's.
+      - name: Render Prod Images
+        run: |
+          capabilities=argocd/applicationsets/prod-services.yaml
+          python3 tools/image-promotion/render_prod_images.py --capabilities "$capabilities" . > "$RUNNER_TEMP/base-images.json"
+          python3 tools/image-promotion/render_prod_images.py --capabilities "$capabilities" pr-head > "$RUNNER_TEMP/head-images.json"
+
       - name: Verify Independent Approval
-        if: >-
-          github.event.pull_request.user.type == 'Bot' ||
-          startsWith(github.event.pull_request.head.ref, 'ci/promote/')
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -50,10 +80,6 @@ jobs:
           python3 tools/image-promotion/check_approval.py \
             --repo "$GITHUB_REPOSITORY" \
             --pr "$PR_NUMBER" \
-            --head "$HEAD_SHA"
-
-      - name: Standard Pull Request
-        if: >-
-          github.event.pull_request.user.type != 'Bot' &&
-          !startsWith(github.event.pull_request.head.ref, 'ci/promote/')
-        run: echo "Standard independent PR review rules apply"
+            --head "$HEAD_SHA" \
+            --base-images "$RUNNER_TEMP/base-images.json" \
+            --head-images "$RUNNER_TEMP/head-images.json"

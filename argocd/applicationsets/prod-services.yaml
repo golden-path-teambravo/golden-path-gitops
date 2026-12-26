@@ -5,10 +5,14 @@
 # golden-path applies it from a reviewed, pinned commit of this repository
 # (see README.md in this folder). Merging a change here does nothing on its own.
 #
-# Prod is synced MANUALLY. A new values-prod.yaml on main creates its
-# Application, and a change to it or to the chart marks the Application
-# OutOfSync, but nothing reaches the prod namespace until a platform admin
-# syncs it. Automatic prod sync needs the team's approval first.
+# Prod syncs AUTOMATICALLY once a change is merged to main (TEAMBRAVO-119).
+# The gate is before the merge, not in Argo CD: the required "Independent
+# promotion approval" check lets a prod image change through only from the
+# signed promotion workflow, and any prod change only with an approval of its
+# latest commit from someone other than its author. Argo CD never deletes
+# resources by itself (prune: false) and only syncs when Git changes
+# (selfHeal: false), so a manual fix in the cluster is reported as OutOfSync,
+# not overwritten.
 #
 # Helm renders prod with the pinned kubeVersion and apiVersions below instead
 # of asking the cluster. The approval check renders every prod service with the
@@ -76,9 +80,11 @@ spec:
       destination:
         server: https://kubernetes.default.svc
         namespace: "{{ index .path.segments 1 }}-prod"
-      # No "automated" block: manual sync only. Pruning is therefore never
-      # automatic either.
       syncPolicy:
+        automated:
+          enabled: true
+          selfHeal: false
+          prune: false
         syncOptions:
           - CreateNamespace=false
           # A sync fails instead of taking over a resource that another
