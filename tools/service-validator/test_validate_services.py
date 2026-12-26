@@ -188,6 +188,49 @@ case("Service type LoadBalancer", dev("links", "web", extra="service:\n  type: L
 case("Service type NodePort", dev("links", "web", extra="service:\n  type: NodePort\n"), ["exposure"])
 case("Service type ClusterIP (explicit) is allowed", dev("links", "web", extra="service:\n  type: ClusterIP\n"), [])
 
+print("== pod security (restricted standard, TEAMBRAVO-103)")
+case("the chart's defaults pass", dev("links", "web"), [])
+case("a different non-root user is allowed", dev("links", "web", extra="podSecurityContext:\n  runAsUser: 101\n"), [])
+case("root user", dev("links", "web", extra="podSecurityContext:\n  runAsUser: 0\n"), ["security"],
+     contains=["must not run as user 0"])
+case("runAsNonRoot switched off", dev("links", "web", extra="podSecurityContext:\n  runAsNonRoot: false\n"), ["security"],
+     contains=["must run as non-root"])
+case("all pod security settings removed", dev("links", "web", extra="podSecurityContext: null\nsecurityContext: null\n"), ["security"])
+case("privilege escalation allowed", dev("links", "web", extra="securityContext:\n  allowPrivilegeEscalation: true\n"), ["security"],
+     contains=["allowPrivilegeEscalation: false"])
+case("privileged container", dev("links", "web", extra="securityContext:\n  privileged: true\n"), ["security"])
+case("capability added", dev("links", "web", extra="securityContext:\n  capabilities:\n    add: [NET_ADMIN]\n"), ["security"],
+     contains=["NET_ADMIN"])
+case("capabilities not dropped", dev("links", "web", extra="securityContext:\n  capabilities:\n    drop: []\n"), ["security"],
+     contains=["drop ALL"])
+case("seccomp unconfined", dev("links", "web", extra="podSecurityContext:\n  seccompProfile:\n    type: Unconfined\n"), ["security"],
+     contains=["seccompProfile RuntimeDefault"])
+case("hostPath volume", dev("links", "web", extra="volumes:\n  - name: host\n    hostPath: {path: /}\n"), ["security"],
+     contains=["hostPath"])
+case("allowed volume types pass", dev("links", "web", extra=(
+     "volumes:\n  - name: cache\n    emptyDir: {}\n  - name: config\n    configMap: {name: app}\n"
+     "  - name: token\n    projected:\n      sources: []\n")), [])
+case("nfs volume", dev("links", "web", extra="volumes:\n  - name: share\n    nfs: {server: nfs.example, path: /}\n"),
+     ["security"], contains=["uses nfs"])
+case("safe sysctl passes", dev("links", "web", extra=(
+     "podSecurityContext:\n  sysctls:\n    - name: net.ipv4.ip_local_port_range\n      value: \"1024 65535\"\n")), [])
+case("unsafe sysctl", dev("links", "web", extra=(
+     "podSecurityContext:\n  sysctls:\n    - name: kernel.msgmax\n      value: \"65536\"\n")),
+     ["security"], contains=["kernel.msgmax"])
+case("procMount Unmasked", dev("links", "web", extra="securityContext:\n  procMount: Unmasked\n"),
+     ["security"], contains=["procMount"])
+case("SELinux type outside the allowed list", dev("links", "web", extra=(
+     "podSecurityContext:\n  seLinuxOptions:\n    type: spc_t\n")), ["security"], contains=["spc_t"])
+case("SELinux user set", dev("links", "web", extra=(
+     "securityContext:\n  seLinuxOptions:\n    user: system_u\n")), ["security"], contains=["seLinuxOptions.user"])
+case("AppArmor unconfined", dev("links", "web", extra=(
+     "securityContext:\n  appArmorProfile:\n    type: Unconfined\n")), ["security"], contains=["AppArmor"])
+case("AppArmor unconfined annotation", dev("links", "web", extra=(
+     "podAnnotations:\n  container.apparmor.security.beta.kubernetes.io/service: unconfined\n")),
+     ["security"], contains=["AppArmor annotation"])
+case("Windows hostProcess", dev("links", "web", extra=(
+     "podSecurityContext:\n  windowsOptions:\n    hostProcess: true\n")), ["security"], contains=["hostProcess"])
+
 print("== ApplicationSet simulation")
 case("pre-81 generator: hyphenated squad collides with a hyphenated service",
      {**dev("links", "a-web"), **dev("links-a", "web")}, ["unknown-squad", "duplicate-app"],

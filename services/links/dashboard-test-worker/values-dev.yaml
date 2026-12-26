@@ -10,6 +10,10 @@ ingress:
 service:
   enabled: false
 containerPort: null
+env:
+# Runs as user 10001 (TEAMBRAVO-103), which cannot write to /root.
+- name: HOME
+  value: /tmp
 livenessProbe: null
 readinessProbe: null
 command:
