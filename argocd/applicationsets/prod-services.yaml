@@ -9,6 +9,12 @@
 # Application, and a change to it or to the chart marks the Application
 # OutOfSync, but nothing reaches the prod namespace until a platform admin
 # syncs it. Automatic prod sync needs the team's approval first.
+#
+# Helm renders prod with the pinned kubeVersion and apiVersions below instead
+# of asking the cluster. The approval check renders every prod service with the
+# same values (tools/image-promotion/render_prod_images.py), so a chart that
+# picks its image from .Capabilities renders the same image in CI as in prod.
+# Update kubeVersion when EKS is upgraded (terraform kubernetes_version).
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
@@ -55,6 +61,15 @@ spec:
             releaseName: "{{ .path.basename }}"
             valueFiles:
               - "$values/{{ .path.path }}/values-prod.yaml"
+            kubeVersion: "1.36.0"
+            apiVersions:
+              - v1
+              - v1/Service
+              - v1/ServiceAccount
+              - apps/v1
+              - apps/v1/Deployment
+              - networking.k8s.io/v1
+              - networking.k8s.io/v1/Ingress
         - repoURL: git@github.com:golden-path-teambravo/golden-path-gitops.git
           targetRevision: main
           ref: values
