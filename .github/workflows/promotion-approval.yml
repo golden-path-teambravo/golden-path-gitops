@@ -76,6 +76,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The commit checked out above as the base, where the base images
+          # were rendered. check_approval.py reads it from the environment and
+          # confirms it is main's latest commit and the PR head contains it.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           python3 tools/image-promotion/check_approval.py \
             --repo "$GITHUB_REPOSITORY" \

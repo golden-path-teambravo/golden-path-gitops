@@ -3,6 +3,7 @@
 import argparse
 import base64
 import json
+import os
 import re
 import subprocess
 from urllib.parse import quote
@@ -41,6 +42,19 @@ def is_prod_file(file):
 
 def is_chart_file(file):
     return any(path.startswith("charts/") for path in file_paths(file))
+
+# Files that decide how prod is deployed or how this check runs: the
+# workflows, this tooling, the Argo CD ApplicationSets and projects, and the
+# code owners. Changing them can weaken the gate itself, so a PR that touches
+# them needs the same independent approval as a prod values change.
+GOVERNANCE_PREFIXES = (".github/", "tools/", "argocd/")
+GOVERNANCE_FILES = {"CODEOWNERS", "docs/CODEOWNERS"}
+
+def is_governance_file(file):
+    return any(
+        path.startswith(GOVERNANCE_PREFIXES) or path in GOVERNANCE_FILES
+        for path in file_paths(file)
+    )
 
 def check_rendered_images(base_images, head_images):
     """A person's PR must not change any rendered prod image.
@@ -106,7 +120,12 @@ def read_requester(commit):
 
     return int(matches[0])
 
-def independent_approval(reviews, requester_id, head_sha, permission):
+def independent_approval(reviews, requester_id, head_sha, permission, excluded=()):
+    """An authorised approval of head_sha from someone other than the requester.
+
+    excluded holds everyone else who wrote or committed the PR's commits: their
+    approval would be a self-approval of their own change too.
+    """
     latest = {}
 
     for review in sorted(reviews, key=lambda item: item["id"]):
@@ -120,7 +139,7 @@ def independent_approval(reviews, requester_id, head_sha, permission):
             latest[user["id"]] = review
 
     for user_id, review in latest.items():
-        if user_id == requester_id:
+        if user_id == requester_id or user_id in excluded:
             continue
 
         if review["state"] != "APPROVED":
@@ -236,7 +255,54 @@ def check_human_prod_change(repo, pr, prod_files):
             f"{path}: prod image digests change only through the promotion workflow",
         )
 
-def check_approval(repo, number, expected_head, base_images=None, head_images=None):
+def commit_user_ids(commits, expected_count):
+    """GitHub ids of everyone who authored or committed the PR's commits.
+
+    A commit whose author or committer is not linked to a GitHub account adds
+    no one (the App's own commits and some people's commits are like that).
+    Commit identities can also be set freely, so the ruleset's "approval of the
+    most recent push" is what stops someone approving a commit they pushed;
+    this check catches the honest co-author case before merge.
+    """
+    require(
+        len(commits) == expected_count,
+        "Could not read every commit of the PR",
+    )
+    ids = set()
+    for commit in commits:
+        for role in ("author", "committer"):
+            user_id = (commit.get(role) or {}).get("id")
+            if user_id:
+                ids.add(user_id)
+    return ids
+
+def check_up_to_date(repo, pr, rendered_base):
+    """The PR head contains main's latest commit, and the base images were rendered there.
+
+    Then merging changes nothing the check has not rendered: the PR head is
+    exactly what main becomes. Otherwise main's newer commits and the PR's
+    changes could combine into an image that neither rendering showed.
+    """
+    require(
+        rendered_base,
+        "The base commit the prod images were rendered at is required (--base-sha)",
+    )
+    base_ref = quote(pr["base"]["ref"], safe="")
+    comparison = api(f"repos/{repo}/compare/{base_ref}...{pr['head']['sha']}")
+    require(
+        comparison.get("status") in {"ahead", "identical"}
+        and comparison.get("behind_by") == 0,
+        f"The branch is behind {pr['base']['ref']}: update it, so the prod images are "
+        "compared against what merging would deploy",
+    )
+    require(
+        (comparison.get("merge_base_commit") or {}).get("sha") == rendered_base,
+        f"The prod images were rendered at {rendered_base[:12]}, not at the latest "
+        f"{pr['base']['ref']} commit: re-run the check",
+    )
+
+def check_approval(repo, number, expected_head, base_images=None, head_images=None,
+                   base_sha=None):
     endpoint = f"repos/{repo}/pulls/{number}"
     pr = api(endpoint)
 
@@ -259,7 +325,16 @@ def check_approval(repo, number, expected_head, base_images=None, head_images=No
     # same independent approval as a prod values change.
     chart_files = [file for file in files if is_chart_file(file)]
 
-    if not branch.startswith("ci/promote/") and not prod_files and not chart_files:
+    # The workflows, this tooling and the Argo CD config decide how prod is
+    # deployed and checked, so changing them is a prod change too.
+    governance_files = [file for file in files if is_governance_file(file)]
+
+    if (
+        not branch.startswith("ci/promote/")
+        and not prod_files
+        and not chart_files
+        and not governance_files
+    ):
         print("Not a production promotion")
         return
 
@@ -272,6 +347,7 @@ def check_approval(repo, number, expected_head, base_images=None, head_images=No
         # A chart edit can change the image prod runs without touching any
         # values file, so compare the rendered images, not just the values.
         check_rendered_images(base_images, head_images)
+        check_up_to_date(repo, pr, base_sha)
         requester_id = pr["user"]["id"]
     else:
         require(
@@ -310,6 +386,12 @@ def check_approval(repo, number, expected_head, base_images=None, head_images=No
 
         requester_id = read_requester(commit)
 
+    # Whoever wrote or committed any of the PR's commits cannot be the
+    # independent reviewer, even if they did not open the PR.
+    committers = commit_user_ids(
+        api(f"{endpoint}/commits", paginated=True), pr["commits"]
+    )
+
     reviews = api(f"{endpoint}/reviews", paginated=True)
 
     def permission(login):
@@ -321,7 +403,7 @@ def check_approval(repo, number, expected_head, base_images=None, head_images=No
 
     require(
         independent_approval(
-            reviews, requester_id, head_sha, permission
+            reviews, requester_id, head_sha, permission, excluded=committers
         ),
         "An independent authorised reviewer must approve the current commit",
     )
@@ -337,7 +419,7 @@ def check_approval(repo, number, expected_head, base_images=None, head_images=No
         print("Initial registration approval verified" if registration
               else "Independent promotion approval verified")
 
-if __name__ == "__main__":
+def build_parser():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True)
     parser.add_argument("--pr", required=True, type=int)
@@ -348,6 +430,16 @@ if __name__ == "__main__":
                         help="JSON from render_prod_images.py at the base commit")
     parser.add_argument("--head-images",
                         help="JSON from render_prod_images.py at the PR head")
+    # Read from BASE_SHA when not given, so the workflow can set it before
+    # main's copy of this script knows the flag: the workflow runs the PR's
+    # copy, but this script always comes from the base commit.
+    parser.add_argument("--base-sha", default=os.environ.get("BASE_SHA") or None,
+                        help="the base commit --base-images was rendered at "
+                             "(default: $BASE_SHA); required for a person's prod change")
+    return parser
+
+if __name__ == "__main__":
+    parser = build_parser()
     args = parser.parse_args()
 
     def load_images(path):
@@ -359,7 +451,8 @@ if __name__ == "__main__":
     try:
         base_images = load_images(args.base_images)
         head_images = load_images(args.head_images)
-        check_approval(args.repo, args.pr, args.head, base_images, head_images)
+        check_approval(args.repo, args.pr, args.head, base_images, head_images,
+                       args.base_sha)
     except (
         ValueError,
         KeyError,
