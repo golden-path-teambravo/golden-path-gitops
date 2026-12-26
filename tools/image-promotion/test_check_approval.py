@@ -442,14 +442,96 @@ class TestRenderedImages(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_rendered_images(self.BASE, {**self.BASE, "links/new": [PROD_IMAGE]})
 
+# The capabilities pinned in the prod ApplicationSet (TEAMBRAVO-119). Argo CD
+# renders prod with these instead of asking the cluster, and so does
+# render_prod_images.py.
+KUBE_VERSION = "1.36.0"
+API_VERSIONS = ["v1", "apps/v1", "apps/v1/Deployment", "networking.k8s.io/v1/Ingress"]
+
+
+def write_applicationset(path, helm):
+    """A prod ApplicationSet whose chart source has the given helm settings."""
+    path.write_text(yaml.safe_dump({"spec": {"template": {"spec": {"sources": [
+        {"path": "charts/service", "helm": helm},
+        {"ref": "values"},
+    ]}}}}))
+    return path
+
+
+class TestRenderCapabilities(unittest.TestCase):
+    """Review on #46: render with the same capabilities as Argo CD, or not at all."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "prod-services.yaml"
+
+    def read(self, helm):
+        from render_prod_images import capabilities
+        return capabilities(write_applicationset(self.path, helm))
+
+    def test_pinned_capabilities_are_read(self):
+        self.assertEqual(
+            self.read({"kubeVersion": KUBE_VERSION, "apiVersions": API_VERSIONS}),
+            (KUBE_VERSION, API_VERSIONS),
+        )
+
+    def test_missing_kube_version_fails_closed(self):
+        with self.assertRaisesRegex(ValueError, "kubeVersion must be pinned"):
+            self.read({"apiVersions": API_VERSIONS})
+
+    def test_missing_api_versions_fail_closed(self):
+        with self.assertRaisesRegex(ValueError, "apiVersions must be pinned"):
+            self.read({"kubeVersion": KUBE_VERSION})
+
+    def test_empty_api_versions_fail_closed(self):
+        with self.assertRaisesRegex(ValueError, "apiVersions must be pinned"):
+            self.read({"kubeVersion": KUBE_VERSION, "apiVersions": []})
+
+    def test_templated_or_flag_like_values_are_refused(self):
+        for helm in (
+            {"kubeVersion": "{{ .cluster.version }}", "apiVersions": API_VERSIONS},
+            {"kubeVersion": KUBE_VERSION, "apiVersions": ["--set=image.digest=x"]},
+            {"kubeVersion": KUBE_VERSION, "apiVersions": ["apps/v1 Deployment"]},
+        ):
+            with self.subTest(helm=helm), self.assertRaises(ValueError):
+                self.read(helm)
+
+    def test_current_prod_applicationset_shape_is_understood(self):
+        # The real file's chart source is found; it fails only because the
+        # capabilities are not pinned yet (they arrive with #44).
+        from render_prod_images import capabilities
+        real = ROOT / "argocd" / "applicationsets" / "prod-services.yaml"
+        try:
+            capabilities(real)
+        except ValueError as error:
+            self.assertIn("must be pinned", str(error))
+
+    def test_helm_gets_the_pinned_capabilities(self):
+        from render_prod_images import render
+        services = Path(self.tmp.name) / "services" / "links" / "hello-web"
+        services.mkdir(parents=True)
+        (services / "values-prod.yaml").write_text("{}\n")
+
+        with patch("render_prod_images.subprocess.run") as run:
+            run.return_value.stdout = ""
+            render(self.tmp.name, KUBE_VERSION, API_VERSIONS)
+
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("--kube-version") + 1], KUBE_VERSION)
+        passed = [command[i + 1] for i, arg in enumerate(command) if arg == "--api-versions"]
+        self.assertEqual(passed, API_VERSIONS)
+
+
 @unittest.skipUnless(shutil.which("helm"), "helm is not installed")
 class TestChartOnlyImageChangeRendered(unittest.TestCase):
-    """Regression for the review: a hard-coded image in the real chart is caught."""
+    """Regressions for the reviews: chart edits that change a prod image are caught."""
 
-    def test_hard_coded_chart_image_is_caught(self):
+    def render_head(self, change_image_line):
+        """Render the real repo, then a copy whose chart image line is changed."""
         from render_prod_images import render
 
-        base = render(ROOT)
+        base = render(ROOT, KUBE_VERSION, API_VERSIONS)
         self.assertTrue(base, "expected at least one prod service to render")
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -461,12 +543,31 @@ class TestChartOnlyImageChangeRendered(unittest.TestCase):
             lines = template.read_text().splitlines()
             index = next(i for i, line in enumerate(lines)
                          if line.strip().startswith("image:"))
-            indent = lines[index].split("image:")[0]
-            lines[index] = f'{indent}image: "{OTHER_IMAGE}"'
+            indent, value = lines[index].split("image:", 1)
+            lines[index] = f"{indent}image: {change_image_line(value.strip())}"
             template.write_text("\n".join(lines) + "\n")
 
-            with self.assertRaisesRegex(ValueError, "rendered prod images change"):
-                check_rendered_images(base, render(head))
+            return base, render(head, KUBE_VERSION, API_VERSIONS)
+
+    def test_hard_coded_chart_image_is_caught(self):
+        base, head = self.render_head(lambda original: f'"{OTHER_IMAGE}"')
+        with self.assertRaisesRegex(ValueError, "rendered prod images change"):
+            check_rendered_images(base, head)
+
+    def test_capability_dependent_chart_image_is_caught(self):
+        # Imad's example on #46: false with Helm's offline defaults, true with
+        # the API versions Argo CD passes. The render uses Argo CD's pinned
+        # list, so it sees the image prod would get.
+        base, head = self.render_head(lambda original: (
+            '{{ if .Capabilities.APIVersions.Has "apps/v1/Deployment" }}'
+            f'"{OTHER_IMAGE}"{{{{ else }}}}{original}{{{{ end }}}}'
+        ))
+        with self.assertRaisesRegex(ValueError, "rendered prod images change"):
+            check_rendered_images(base, head)
+
+    def test_unchanged_chart_renders_the_same(self):
+        base, head = self.render_head(lambda original: original)
+        check_rendered_images(base, head)
 
 class TestApprovalWorkflowConcurrency(unittest.TestCase):
     def test_review_event_cannot_cancel_required_pull_request_check(self):
