@@ -25,6 +25,7 @@ Output: {"<squad>/<service>": ["<image>", ...], ...}
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -91,9 +92,32 @@ def images_in(node):
             yield from images_in(item)
 
 
+def refuse_symlinks(root):
+    """No symlink in the chart or the services folders.
+
+    Helm and Argo CD follow symlinks, so a link in either could make prod
+    render a file elsewhere in the repository: a later PR that changes only
+    that file would change prod without touching a protected path.
+    """
+    for top in ("charts", CHART_PATH, "services"):
+        if (root / top).is_symlink():
+            raise ValueError(f"{top}: symlinks are not allowed here")
+    for top in (CHART_PATH, "services"):
+        for folder, folders, files in os.walk(root / top, followlinks=False):
+            for name in folders + files:
+                path = pathlib.Path(folder) / name
+                if path.is_symlink():
+                    raise ValueError(
+                        f"{path.relative_to(root)}: symlinks are not allowed in the chart "
+                        "or the services folders"
+                    )
+
+
 def render(root, kube_version, api_versions):
     root = pathlib.Path(root)
     result = {}
+
+    refuse_symlinks(root)
 
     capability_flags = ["--kube-version", kube_version]
     for api_version in api_versions:

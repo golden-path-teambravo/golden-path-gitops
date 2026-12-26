@@ -10,7 +10,7 @@ from unittest.mock import patch
 from check_approval import (
     APP_BOT, check_approval, independent_approval, read_requester,
     is_initial_registration, is_prod_file, is_chart_file,
-    check_rendered_images,
+    check_rendered_images, is_governance_file,
 )
 
 HEAD_SHA = "a" * 40
@@ -148,12 +148,15 @@ class TestRegistration(unittest.TestCase):
              "status": "added"} for env in ("dev", "prod")
         ]
         self.reviews = [review()]
+        self.commits = [{"sha": HEAD_SHA, "author": {"id": 999}, "committer": {"id": 999}}]
 
     def fake_api(self, path, paginated=False):
         if path.endswith("/files"):
             return self.files
         if path.endswith("/reviews"):
             return self.reviews
+        if path.endswith("/commits"):
+            return self.commits
         if path.endswith("/permission"):
             return {"permission": "write"}
         return deepcopy(self.pr)
@@ -271,7 +274,7 @@ class TestHumanProdChange(unittest.TestCase):
         self.pr = {
             "commits": 1,
             "user": {"login": "someone", "id": self.AUTHOR_ID, "type": "User"},
-            "base": {"sha": self.BASE_SHA},
+            "base": {"sha": self.BASE_SHA, "ref": "main"},
             "head": {"sha": HEAD_SHA, "ref": "chore/scale-orders",
                      "repo": {"full_name": self.repo}},
         }
@@ -281,6 +284,11 @@ class TestHumanProdChange(unittest.TestCase):
         # Rendered prod images at the base and the PR head (render_prod_images.py).
         self.base_images = {"growth/orders": [PROD_IMAGE]}
         self.head_images = {"growth/orders": [PROD_IMAGE]}
+        self.rendered_base = self.BASE_SHA
+        self.commits = [{"sha": HEAD_SHA, "author": {"id": self.AUTHOR_ID},
+                         "committer": {"id": self.AUTHOR_ID}}]
+        self.comparison = {"status": "ahead", "behind_by": 0, "ahead_by": 1,
+                           "merge_base_commit": {"sha": self.BASE_SHA}}
 
     def values(self, ref):
         text = f"replicaCount: 2\nimage:\n repository: example\n digest: \"{self.digests[ref]}\"\n"
@@ -296,6 +304,11 @@ class TestHumanProdChange(unittest.TestCase):
             return {"permission": "write"}
         if "/contents/" in path:
             return self.values(path.rsplit("?ref=", 1)[1])
+        if path.endswith("/commits"):
+            return self.commits
+        if "/compare/" in path:
+            self.compared = path
+            return self.comparison
         return deepcopy(self.pr)
 
     def run_check(self):
@@ -303,7 +316,7 @@ class TestHumanProdChange(unittest.TestCase):
             "check_approval.get_commit"
         ) as commit:
             check_approval(self.repo, 50, HEAD_SHA,
-                           self.base_images, self.head_images)
+                           self.base_images, self.head_images, self.rendered_base)
             commit.assert_not_called()
 
     def test_prod_setting_change_needs_an_independent_approval(self):
@@ -401,6 +414,172 @@ class TestHumanProdChange(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reviewer must approve"):
             self.run_check()
 
+    # --- Governance gaps: the gate's own files, co-authors, stale branches ---
+
+    def test_governance_files_need_an_independent_approval(self):
+        # The workflow, this tooling, the Argo CD config and the code owners
+        # decide how prod is deployed and checked.
+        for path in (".github/workflows/promotion-approval.yml", ".github/CODEOWNERS",
+                     "tools/image-promotion/check_approval.py",
+                     "tools/image-promotion/render_prod_images.py",
+                     "argocd/applicationsets/prod-services.yaml", "argocd/projects/prod.yaml"):
+            with self.subTest(path=path):
+                self.files = [{"filename": path, "status": "modified"}]
+                self.reviews = [review()]
+                self.run_check()
+                for reviews in ([], [review(user_id=self.AUTHOR_ID)],
+                                [review(commit_id=OLD_SHA)], [review(state="DISMISSED")]):
+                    self.reviews = reviews
+                    with self.assertRaisesRegex(ValueError, "reviewer must approve"):
+                        self.run_check()
+
+    def test_governance_file_renamed_away_needs_an_independent_approval(self):
+        self.files = [{"filename": "docs/old-approval.yml", "status": "renamed",
+                       "previous_filename": ".github/workflows/promotion-approval.yml"}]
+        self.reviews = []
+        with self.assertRaisesRegex(ValueError, "reviewer must approve"):
+            self.run_check()
+
+    def test_governance_change_cannot_change_a_prod_image(self):
+        self.files = [{"filename": "argocd/applicationsets/prod-services.yaml",
+                       "status": "modified"}]
+        self.head_images = {"growth/orders": [OTHER_IMAGE]}
+        with self.assertRaisesRegex(ValueError, "rendered prod images change"):
+            self.run_check()
+
+    def test_co_author_cannot_approve_their_own_commit(self):
+        # Reviewer 200 pushed the latest commit to someone else's PR.
+        self.pr["commits"] = 2
+        self.commits = [
+            {"sha": OLD_SHA, "author": {"id": self.AUTHOR_ID}, "committer": {"id": self.AUTHOR_ID}},
+            {"sha": HEAD_SHA, "author": {"id": REVIEWER_ID}, "committer": {"id": REVIEWER_ID}},
+        ]
+        with self.assertRaisesRegex(ValueError, "reviewer must approve"):
+            self.run_check()
+        # A third person's approval still counts.
+        self.reviews = [review(user_id=400)]
+        self.run_check()
+
+    def test_committer_of_a_rebase_cannot_approve(self):
+        self.commits[0]["committer"] = {"id": REVIEWER_ID}
+        with self.assertRaisesRegex(ValueError, "reviewer must approve"):
+            self.run_check()
+
+    def test_later_changes_requested_cancels_an_approval(self):
+        self.reviews = [review(review_id=1), review(state="CHANGES_REQUESTED", review_id=2)]
+        with self.assertRaisesRegex(ValueError, "reviewer must approve"):
+            self.run_check()
+        # A comment after an approval does not cancel it.
+        self.reviews = [review(review_id=1), review(state="COMMENTED", review_id=2)]
+        self.run_check()
+
+    def test_commit_not_linked_to_an_account_fails_closed(self):
+        for role in ("author", "committer"):
+            with self.subTest(role=role):
+                self.commits = [{"sha": HEAD_SHA, "author": {"id": self.AUTHOR_ID},
+                                 "committer": {"id": self.AUTHOR_ID}}]
+                self.commits[0][role] = None
+                with self.assertRaisesRegex(ValueError, "not linked to a GitHub account"):
+                    self.run_check()
+
+    def test_incomplete_commit_list_fails_closed(self):
+        self.pr["commits"] = 2
+        with self.assertRaisesRegex(ValueError, "Could not read every commit"):
+            self.run_check()
+
+    def test_branch_behind_main_is_refused(self):
+        # main moved after the branch was cut: what merges is not what was rendered.
+        for status in ("diverged", "behind"):
+            with self.subTest(status=status):
+                self.comparison = {"status": status, "behind_by": 1, "ahead_by": 1,
+                                   "merge_base_commit": {"sha": OLD_SHA}}
+                with self.assertRaisesRegex(ValueError, "branch is behind main"):
+                    self.run_check()
+        self.assertIn("/compare/main..." + HEAD_SHA, self.compared)
+
+    def test_partial_or_inconsistent_comparison_fails_closed(self):
+        for comparison in ({"status": "ahead"},
+                           {"status": "ahead", "behind_by": 2},
+                           {"status": "diverged", "behind_by": 0},
+                           {"behind_by": 0}):
+            with self.subTest(comparison=comparison):
+                self.comparison = {**comparison, "merge_base_commit": {"sha": self.BASE_SHA}}
+                with self.assertRaisesRegex(ValueError, "branch is behind main"):
+                    self.run_check()
+
+    def test_images_rendered_at_an_older_main_are_refused(self):
+        self.comparison["merge_base_commit"] = {"sha": "e" * 40}
+        with self.assertRaisesRegex(ValueError, "not at the latest main commit"):
+            self.run_check()
+
+    def test_missing_rendered_base_fails_closed(self):
+        self.rendered_base = None
+        with self.assertRaisesRegex(ValueError, "--base-sha"):
+            self.run_check()
+
+    def test_mixed_dev_and_prod_change_is_still_checked(self):
+        self.files = [{"filename": "services/growth/orders/values-dev.yaml", "status": "modified"},
+                      {"filename": self.PATH, "status": "modified"}]
+        self.digests[HEAD_SHA] = self.NEW_DIGEST
+        with self.assertRaisesRegex(ValueError, "only through the promotion workflow"):
+            self.run_check()
+        self.digests[HEAD_SHA] = self.OLD_DIGEST
+        self.reviews = []
+        with self.assertRaisesRegex(ValueError, "reviewer must approve"):
+            self.run_check()
+
+    def test_api_failure_fails_closed(self):
+        import subprocess
+        def failing(path, paginated=False):
+            if "/compare/" in path:
+                raise subprocess.CalledProcessError(1, ["gh", "api", path])
+            return self.fake_api(path, paginated)
+        with patch("check_approval.api", side_effect=failing):
+            with self.assertRaises(subprocess.CalledProcessError):
+                check_approval(self.repo, 50, HEAD_SHA, self.base_images,
+                               self.head_images, self.rendered_base)
+
+class TestAutomatedPRs(unittest.TestCase):
+    """The App's dev image updates still pass on their own; it cannot touch the gate."""
+
+    def setUp(self):
+        self.repo = "golden-path-teambravo/golden-path-gitops"
+        self.pr = {
+            "commits": 1,
+            "user": {"login": APP_BOT, "id": 999, "type": "Bot"},
+            "base": {"sha": "c" * 40, "ref": "main"},
+            "head": {"sha": HEAD_SHA, "ref": "ci/image-growth-orders",
+                     "repo": {"full_name": self.repo}},
+        }
+        self.files = [{"filename": "services/growth/orders/values-dev.yaml", "status": "modified"}]
+
+    def fake_api(self, path, paginated=False):
+        if path.endswith("/files"):
+            return self.files
+        if path.endswith("/reviews"):
+            return []
+        if path.endswith("/commits"):
+            return [{"sha": HEAD_SHA, "author": {"id": 999}, "committer": {"id": 999}}]
+        if path.endswith("/permission"):
+            return {"permission": "write"}
+        return deepcopy(self.pr)
+
+    def test_dev_image_update_passes_without_approval_or_rendering(self):
+        with patch("check_approval.api", side_effect=self.fake_api):
+            check_approval(self.repo, 60, HEAD_SHA)
+
+    def test_dev_update_carrying_a_governance_or_prod_file_is_refused(self):
+        for extra in (".github/workflows/promotion-approval.yml",
+                      "argocd/applicationsets/prod-services.yaml",
+                      "services/growth/orders/values-prod.yaml"):
+            with self.subTest(extra=extra):
+                self.files = [{"filename": "services/growth/orders/values-dev.yaml",
+                               "status": "modified"},
+                              {"filename": extra, "status": "modified"}]
+                with patch("check_approval.api", side_effect=self.fake_api):
+                    with self.assertRaisesRegex(ValueError, "one prod values file"):
+                        check_approval(self.repo, 60, HEAD_SHA)
+
 class TestProtectedPaths(unittest.TestCase):
     def test_prod_values_renamed_out_of_services_is_protected(self):
         self.assertTrue(is_prod_file({
@@ -423,7 +602,20 @@ class TestProtectedPaths(unittest.TestCase):
 
     def test_unrelated_file_is_not_protected(self):
         file = {"status": "modified", "filename": "docs/readme.md"}
-        self.assertFalse(is_prod_file(file) or is_chart_file(file))
+        self.assertFalse(is_prod_file(file) or is_chart_file(file) or is_governance_file(file))
+
+    def test_governance_paths_are_protected(self):
+        for path in (".github/workflows/x.yml", ".github/CODEOWNERS", "CODEOWNERS",
+                     "docs/CODEOWNERS", "tools/service-validator/validate_services.py",
+                     "argocd/applicationsets/prod-services.yaml"):
+            with self.subTest(path=path):
+                self.assertTrue(is_governance_file({"status": "modified", "filename": path}))
+        self.assertTrue(is_governance_file({
+            "status": "renamed", "filename": "docs/x.yml",
+            "previous_filename": ".github/workflows/promotion-approval.yml"}))
+        for path in ("docs/github.md", "services/growth/orders/values-dev.yaml", "argocd.md"):
+            with self.subTest(path=path):
+                self.assertFalse(is_governance_file({"status": "modified", "filename": path}))
 
 class TestRenderedImages(unittest.TestCase):
     BASE = {"links/hello-web": [PROD_IMAGE]}
@@ -522,6 +714,50 @@ class TestRenderCapabilities(unittest.TestCase):
         passed = [command[i + 1] for i, arg in enumerate(command) if arg == "--api-versions"]
         self.assertEqual(passed, API_VERSIONS)
 
+
+class TestRenderRefusesSymlinks(unittest.TestCase):
+    """A link in the chart or services could make prod render an unprotected file."""
+
+    def tree(self, tmp):
+        root = Path(tmp)
+        shutil.copytree(ROOT / "charts", root / "charts")
+        shutil.copytree(ROOT / "services", root / "services")
+        (root / "docs").mkdir()
+        (root / "docs" / "notes.yaml").write_text("image:\n  digest: x\n")
+        return root
+
+    def test_symlinks_are_refused(self):
+        from render_prod_images import render
+        links = {
+            "charts/service/notes.txt": "../../docs/notes.yaml",
+            "charts/service/templates/extra.yaml": "../../../docs/notes.yaml",
+            "services/links/hello-web/values-prod.yaml": "../../../docs/notes.yaml",
+            "services/links/linked": "../../docs",
+        }
+        for link, target in links.items():
+            with self.subTest(link=link), tempfile.TemporaryDirectory() as tmp:
+                root = self.tree(tmp)
+                path = root / link
+                if path.exists():
+                    path.unlink()
+                path.symlink_to(target)
+                with patch("render_prod_images.subprocess.run") as run:
+                    with self.assertRaisesRegex(ValueError, "symlinks are not allowed"):
+                        render(root, KUBE_VERSION, API_VERSIONS)
+                    run.assert_not_called()
+
+    def test_symlinked_chart_folder_is_refused(self):
+        from render_prod_images import render
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(tmp)
+            shutil.move(root / "charts" / "service", root / "docs" / "service")
+            (root / "charts" / "service").symlink_to("../docs/service")
+            with self.assertRaisesRegex(ValueError, "symlinks are not allowed"):
+                render(root, KUBE_VERSION, API_VERSIONS)
+
+    def test_repository_has_no_symlinks_to_refuse(self):
+        from render_prod_images import refuse_symlinks
+        refuse_symlinks(ROOT)
 
 @unittest.skipUnless(shutil.which("helm"), "helm is not installed")
 class TestChartOnlyImageChangeRendered(unittest.TestCase):
