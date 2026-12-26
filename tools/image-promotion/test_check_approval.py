@@ -760,6 +760,9 @@ class TestRenderRefusesSymlinks(unittest.TestCase):
                     path.unlink()
                 path.symlink_to(target)
                 with patch("render_prod_images.subprocess.run") as run:
+                    # Helm is never reached; an empty render keeps a mutant that
+                    # skips the check failing here instead of hanging.
+                    run.return_value.stdout = ""
                     with self.assertRaisesRegex(ValueError, "symlinks are not allowed"):
                         render(root, KUBE_VERSION, API_VERSIONS)
                     run.assert_not_called()
