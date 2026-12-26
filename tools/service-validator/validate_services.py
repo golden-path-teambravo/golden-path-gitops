@@ -291,26 +291,85 @@ def check_exposure(obj, squad, env, path, f):
                 f.add("exposure", path, f"{where} host {host!r} is not owned by {squad} in {env} (expected {want})")
 
 
+# Pod Security Standards, "restricted" level (which includes "baseline"):
+# https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted
+ALLOWED_VOLUME_TYPES = {
+    "configMap", "csi", "downwardAPI", "emptyDir", "ephemeral",
+    "persistentVolumeClaim", "projected", "secret",
+}
+SAFE_SYSCTLS = {
+    "kernel.shm_rmid_forced",
+    "net.ipv4.ip_local_port_range",
+    "net.ipv4.ip_local_reserved_ports",
+    "net.ipv4.ip_unprivileged_port_start",
+    "net.ipv4.ping_group_range",
+    "net.ipv4.tcp_fin_timeout",
+    "net.ipv4.tcp_keepalive_intvl",
+    "net.ipv4.tcp_keepalive_probes",
+    "net.ipv4.tcp_keepalive_time",
+    "net.ipv4.tcp_syncookies",
+}
+ALLOWED_SELINUX_TYPES = {"", "container_t", "container_init_t", "container_kvm_t", "container_engine_t"}
+APPARMOR_ANNOTATION = "container.apparmor.security.beta.kubernetes.io/"
+
+
+def _check_security_options(sc, name, path, f):
+    """Settings allowed at both pod and container level: SELinux, AppArmor, Windows."""
+    selinux = sc.get("seLinuxOptions") or {}
+    if selinux.get("type", "") not in ALLOWED_SELINUX_TYPES:
+        f.add("security", path, f"{name} sets SELinux type {selinux.get('type')!r}, which is not allowed")
+    for field in ("user", "role"):
+        if selinux.get(field):
+            f.add("security", path, f"{name} sets seLinuxOptions.{field}, which is not allowed")
+    apparmor = (sc.get("appArmorProfile") or {}).get("type")
+    if apparmor not in (None, "RuntimeDefault", "Localhost"):
+        f.add("security", path, f"{name} sets AppArmor profile {apparmor!r}, which is not allowed")
+    if (sc.get("windowsOptions") or {}).get("hostProcess"):
+        f.add("security", path, f"{name} sets windowsOptions.hostProcess, which is not allowed")
+
+
 def check_pod_security(obj, path, f):
     """Refuse a rendered Deployment that does not meet the "restricted" Pod Security Standard.
 
-    The chart sets these by default (TEAMBRAVO-103); this catches a service's
-    values that weaken them, before Argo CD tries to sync.
+    The chart sets the restricted settings by default (TEAMBRAVO-103); this
+    catches a service's values that weaken them, or that add something the
+    standard forbids, before Argo CD tries to sync. It checks every control
+    the chart lets values reach, so the squad namespaces can enforce
+    "restricted" without breaking deployments that passed CI.
     """
     if obj.get("kind") != "Deployment":
         return
     where = f"Deployment/{(obj.get('metadata') or {}).get('name', '')}"
-    pod = ((obj.get("spec") or {}).get("template") or {}).get("spec") or {}
+    template = (obj.get("spec") or {}).get("template") or {}
+    pod = template.get("spec") or {}
     psc = pod.get("securityContext") or {}
 
     for field in ("hostNetwork", "hostPID", "hostIPC"):
         if pod.get(field):
             f.add("security", path, f"{where} sets {field}, which is not allowed")
-    for volume in pod.get("volumes") or []:
-        if "hostPath" in (volume or {}):
-            f.add("security", path, f"{where} mounts a hostPath volume, which is not allowed")
 
-    containers = (pod.get("containers") or []) + (pod.get("initContainers") or [])
+    for volume in pod.get("volumes") or []:
+        volume = volume or {}
+        types = set(volume) - {"name"}
+        not_allowed = sorted(types - ALLOWED_VOLUME_TYPES)
+        if not_allowed:
+            f.add("security", path, f"{where} volume {volume.get('name', '')} uses "
+                  f"{', '.join(not_allowed)}, which is not allowed (allowed: "
+                  f"{', '.join(sorted(ALLOWED_VOLUME_TYPES))})")
+
+    for sysctl in psc.get("sysctls") or []:
+        if (sysctl or {}).get("name") not in SAFE_SYSCTLS:
+            f.add("security", path, f"{where} sets sysctl {(sysctl or {}).get('name')!r}, which is not allowed")
+
+    _check_security_options(psc, where, path, f)
+
+    annotations = (template.get("metadata") or {}).get("annotations") or {}
+    for key, value in annotations.items():
+        if key.startswith(APPARMOR_ANNOTATION) and value != "runtime/default" and not str(value).startswith("localhost/"):
+            f.add("security", path, f"{where} sets AppArmor annotation {key}={value!r}, which is not allowed")
+
+    containers = ((pod.get("containers") or []) + (pod.get("initContainers") or [])
+                  + (pod.get("ephemeralContainers") or []))
     for c in containers:
         sc = c.get("securityContext") or {}
         name = f"{where} container {c.get('name', '')}"
@@ -332,6 +391,12 @@ def check_pod_security(obj, path, f):
         added = [cap for cap in caps.get("add") or [] if cap != "NET_BIND_SERVICE"]
         if added:
             f.add("security", path, f"{name} adds capabilities {added}, which is not allowed")
+        if sc.get("procMount") not in (None, "Default"):
+            f.add("security", path, f"{name} sets procMount {sc.get('procMount')!r}, which is not allowed")
+        _check_security_options(sc, name, path, f)
+        for port in c.get("ports") or []:
+            if (port or {}).get("hostPort"):
+                f.add("security", path, f"{name} uses hostPort {port['hostPort']}, which is not allowed")
 
 
 def check_render(helm, root, services, loaded, f):

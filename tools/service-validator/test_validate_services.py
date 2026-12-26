@@ -207,6 +207,29 @@ case("seccomp unconfined", dev("links", "web", extra="podSecurityContext:\n  sec
      contains=["seccompProfile RuntimeDefault"])
 case("hostPath volume", dev("links", "web", extra="volumes:\n  - name: host\n    hostPath: {path: /}\n"), ["security"],
      contains=["hostPath"])
+case("allowed volume types pass", dev("links", "web", extra=(
+     "volumes:\n  - name: cache\n    emptyDir: {}\n  - name: config\n    configMap: {name: app}\n"
+     "  - name: token\n    projected:\n      sources: []\n")), [])
+case("nfs volume", dev("links", "web", extra="volumes:\n  - name: share\n    nfs: {server: nfs.example, path: /}\n"),
+     ["security"], contains=["uses nfs"])
+case("safe sysctl passes", dev("links", "web", extra=(
+     "podSecurityContext:\n  sysctls:\n    - name: net.ipv4.ip_local_port_range\n      value: \"1024 65535\"\n")), [])
+case("unsafe sysctl", dev("links", "web", extra=(
+     "podSecurityContext:\n  sysctls:\n    - name: kernel.msgmax\n      value: \"65536\"\n")),
+     ["security"], contains=["kernel.msgmax"])
+case("procMount Unmasked", dev("links", "web", extra="securityContext:\n  procMount: Unmasked\n"),
+     ["security"], contains=["procMount"])
+case("SELinux type outside the allowed list", dev("links", "web", extra=(
+     "podSecurityContext:\n  seLinuxOptions:\n    type: spc_t\n")), ["security"], contains=["spc_t"])
+case("SELinux user set", dev("links", "web", extra=(
+     "securityContext:\n  seLinuxOptions:\n    user: system_u\n")), ["security"], contains=["seLinuxOptions.user"])
+case("AppArmor unconfined", dev("links", "web", extra=(
+     "securityContext:\n  appArmorProfile:\n    type: Unconfined\n")), ["security"], contains=["AppArmor"])
+case("AppArmor unconfined annotation", dev("links", "web", extra=(
+     "podAnnotations:\n  container.apparmor.security.beta.kubernetes.io/service: unconfined\n")),
+     ["security"], contains=["AppArmor annotation"])
+case("Windows hostProcess", dev("links", "web", extra=(
+     "podSecurityContext:\n  windowsOptions:\n    hostProcess: true\n")), ["security"], contains=["hostProcess"])
 
 print("== ApplicationSet simulation")
 case("pre-81 generator: hyphenated squad collides with a hyphenated service",

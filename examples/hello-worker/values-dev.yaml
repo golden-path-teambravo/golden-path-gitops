@@ -1,6 +1,13 @@
+# nginx-unprivileged runs as its own user 101 on port 8080, so it starts under
+# the chart's non-root defaults (TEAMBRAVO-103). Multi-platform digest of
+# nginxinc/nginx-unprivileged:stable-alpine.
 image:
-  repository: nginx
-  digest: "sha256:f0727776f9401cbf050049551a438f4a5343b007220b14c9432af54a0bb9a849"
+  repository: nginxinc/nginx-unprivileged
+  digest: "sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03"
+podSecurityContext:
+  runAsUser: 101
+  runAsGroup: 101
+  fsGroup: 101
 
 service:
   enabled: false

@@ -57,11 +57,11 @@ podSecurityContext:
   fsGroup: 101
 ```
 
-The other defaults stay, because Helm merges a service's values over the chart's. The GitOps validator (`tools/service-validator`, code `security`) refuses any values that weaken these settings: root, `runAsNonRoot: false`, privilege escalation, privileged containers, added capabilities, a seccomp profile other than `RuntimeDefault`, `hostPath` volumes and host networking.
+The other defaults stay, because Helm merges a service's values over the chart's. The GitOps validator (`tools/service-validator`, code `security`) refuses any values that break the restricted standard: root, `runAsNonRoot: false`, privilege escalation, privileged containers, added capabilities, a seccomp profile other than `RuntimeDefault`, volume types outside the allowed list (so no `hostPath` or `nfs`), unsafe sysctls, `procMount: Unmasked`, host ports or networking, and SELinux, AppArmor or Windows options the standard forbids.
 
 ## Examples
 
-`examples/hello-web/` has a dev and a prod values file for the same image:
+`examples/hello-web/` has a dev and a prod values file for the same image (nginx-unprivileged, which runs as user 101 on port 8080 under the non-root defaults):
 
 | | Dev | Prod |
 |---|---|---|
