@@ -3,6 +3,7 @@
 import argparse
 import base64
 import json
+import os
 import re
 import subprocess
 from urllib.parse import quote
@@ -254,11 +255,14 @@ def check_human_prod_change(repo, pr, prod_files):
             f"{path}: prod image digests change only through the promotion workflow",
         )
 
-def commit_user_ids(commits, expected_count, human):
+def commit_user_ids(commits, expected_count):
     """GitHub ids of everyone who authored or committed the PR's commits.
 
-    For a person's PR every commit must be linked to a GitHub account, or an
-    approval cannot be shown to come from someone else.
+    A commit whose author or committer is not linked to a GitHub account adds
+    no one (the App's own commits and some people's commits are like that).
+    Commit identities can also be set freely, so the ruleset's "approval of the
+    most recent push" is what stops someone approving a commit they pushed;
+    this check catches the honest co-author case before merge.
     """
     require(
         len(commits) == expected_count,
@@ -270,11 +274,6 @@ def commit_user_ids(commits, expected_count, human):
             user_id = (commit.get(role) or {}).get("id")
             if user_id:
                 ids.add(user_id)
-            elif human:
-                raise ValueError(
-                    f"Commit {commit.get('sha', '?')[:12]}: its {role} is not linked to a "
-                    "GitHub account, so an independent approval cannot be verified"
-                )
     return ids
 
 def check_up_to_date(repo, pr, rendered_base):
@@ -390,7 +389,7 @@ def check_approval(repo, number, expected_head, base_images=None, head_images=No
     # Whoever wrote or committed any of the PR's commits cannot be the
     # independent reviewer, even if they did not open the PR.
     committers = commit_user_ids(
-        api(f"{endpoint}/commits", paginated=True), pr["commits"], human
+        api(f"{endpoint}/commits", paginated=True), pr["commits"]
     )
 
     reviews = api(f"{endpoint}/reviews", paginated=True)
@@ -420,7 +419,7 @@ def check_approval(repo, number, expected_head, base_images=None, head_images=No
         print("Initial registration approval verified" if registration
               else "Independent promotion approval verified")
 
-if __name__ == "__main__":
+def build_parser():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True)
     parser.add_argument("--pr", required=True, type=int)
@@ -431,9 +430,16 @@ if __name__ == "__main__":
                         help="JSON from render_prod_images.py at the base commit")
     parser.add_argument("--head-images",
                         help="JSON from render_prod_images.py at the PR head")
-    parser.add_argument("--base-sha",
-                        help="the base commit --base-images was rendered at; "
-                             "required for a person's prod change")
+    # Read from BASE_SHA when not given, so the workflow can set it before
+    # main's copy of this script knows the flag: the workflow runs the PR's
+    # copy, but this script always comes from the base commit.
+    parser.add_argument("--base-sha", default=os.environ.get("BASE_SHA") or None,
+                        help="the base commit --base-images was rendered at "
+                             "(default: $BASE_SHA); required for a person's prod change")
+    return parser
+
+if __name__ == "__main__":
+    parser = build_parser()
     args = parser.parse_args()
 
     def load_images(path):

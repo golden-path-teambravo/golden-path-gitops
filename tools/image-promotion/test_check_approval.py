@@ -473,13 +473,19 @@ class TestHumanProdChange(unittest.TestCase):
         self.reviews = [review(review_id=1), review(state="COMMENTED", review_id=2)]
         self.run_check()
 
-    def test_commit_not_linked_to_an_account_fails_closed(self):
+    def test_commit_not_linked_to_an_account_excludes_no_one_else(self):
+        # Some people's commits are not linked to an account (as on #41); that
+        # must not block their PRs. The PR author still cannot approve, and the
+        # ruleset's last-push approval covers whoever pushed.
         for role in ("author", "committer"):
             with self.subTest(role=role):
                 self.commits = [{"sha": HEAD_SHA, "author": {"id": self.AUTHOR_ID},
                                  "committer": {"id": self.AUTHOR_ID}}]
                 self.commits[0][role] = None
-                with self.assertRaisesRegex(ValueError, "not linked to a GitHub account"):
+                self.reviews = [review()]
+                self.run_check()
+                self.reviews = [review(user_id=self.AUTHOR_ID)]
+                with self.assertRaisesRegex(ValueError, "reviewer must approve"):
                     self.run_check()
 
     def test_incomplete_commit_list_fails_closed(self):
@@ -538,6 +544,18 @@ class TestHumanProdChange(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 check_approval(self.repo, 50, HEAD_SHA, self.base_images,
                                self.head_images, self.rendered_base)
+
+class TestArguments(unittest.TestCase):
+    ARGS = ["--repo", "o/r", "--pr", "1", "--head", HEAD_SHA]
+
+    def test_base_sha_comes_from_the_environment_when_not_given(self):
+        from check_approval import build_parser
+        with patch.dict("os.environ", {"BASE_SHA": OLD_SHA}):
+            self.assertEqual(build_parser().parse_args(self.ARGS).base_sha, OLD_SHA)
+            self.assertEqual(
+                build_parser().parse_args(self.ARGS + ["--base-sha", "f" * 40]).base_sha, "f" * 40)
+        with patch.dict("os.environ", {"BASE_SHA": ""}):
+            self.assertIsNone(build_parser().parse_args(self.ARGS).base_sha)
 
 class TestAutomatedPRs(unittest.TestCase):
     """The App's dev image updates still pass on their own; it cannot touch the gate."""
@@ -860,6 +878,14 @@ class TestApprovalWorkflowRunsForEveryPR(unittest.TestCase):
         script = self.step("Verify Independent Approval")["run"]
         self.assertIn('--base-images "$RUNNER_TEMP/base-images.json"', script)
         self.assertIn('--head-images "$RUNNER_TEMP/head-images.json"', script)
+
+    def test_check_gets_the_base_commit_the_images_were_rendered_at(self):
+        # The base images come from the trusted checkout of base.sha; the check
+        # reads that SHA from BASE_SHA to confirm it is main's latest commit.
+        env = self.step("Verify Independent Approval")["env"]
+        self.assertEqual(env["BASE_SHA"], "${{ github.event.pull_request.base.sha }}")
+        self.assertEqual(env["BASE_SHA"], self.step("Checkout Trusted Approval Tooling")["with"]["ref"])
+        self.assertNotIn("env", self.step("Render Prod Images"))
 
 
 class TestProdApplicationSet(unittest.TestCase):
