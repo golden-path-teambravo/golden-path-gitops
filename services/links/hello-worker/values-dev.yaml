@@ -15,6 +15,10 @@ readinessProbe: null
 env:
   - name: AWS_REGION
     value: eu-west-2
+  # The chart runs pods as user 10001 (TEAMBRAVO-103), which cannot write to
+  # the image's /root, so the AWS CLI keeps its files in /tmp.
+  - name: HOME
+    value: /tmp
   - name: QUEUE_URL
     value: https://sqs.eu-west-2.amazonaws.com/264724983119/linkly-hello-worker
 

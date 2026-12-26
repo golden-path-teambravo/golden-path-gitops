@@ -291,6 +291,49 @@ def check_exposure(obj, squad, env, path, f):
                 f.add("exposure", path, f"{where} host {host!r} is not owned by {squad} in {env} (expected {want})")
 
 
+def check_pod_security(obj, path, f):
+    """Refuse a rendered Deployment that does not meet the "restricted" Pod Security Standard.
+
+    The chart sets these by default (TEAMBRAVO-103); this catches a service's
+    values that weaken them, before Argo CD tries to sync.
+    """
+    if obj.get("kind") != "Deployment":
+        return
+    where = f"Deployment/{(obj.get('metadata') or {}).get('name', '')}"
+    pod = ((obj.get("spec") or {}).get("template") or {}).get("spec") or {}
+    psc = pod.get("securityContext") or {}
+
+    for field in ("hostNetwork", "hostPID", "hostIPC"):
+        if pod.get(field):
+            f.add("security", path, f"{where} sets {field}, which is not allowed")
+    for volume in pod.get("volumes") or []:
+        if "hostPath" in (volume or {}):
+            f.add("security", path, f"{where} mounts a hostPath volume, which is not allowed")
+
+    containers = (pod.get("containers") or []) + (pod.get("initContainers") or [])
+    for c in containers:
+        sc = c.get("securityContext") or {}
+        name = f"{where} container {c.get('name', '')}"
+        non_root = sc.get("runAsNonRoot", psc.get("runAsNonRoot"))
+        if non_root is not True:
+            f.add("security", path, f"{name} must run as non-root (runAsNonRoot: true)")
+        if sc.get("runAsUser", psc.get("runAsUser")) == 0:
+            f.add("security", path, f"{name} must not run as user 0")
+        seccomp = (sc.get("seccompProfile") or psc.get("seccompProfile") or {}).get("type")
+        if seccomp not in ("RuntimeDefault", "Localhost"):
+            f.add("security", path, f"{name} needs seccompProfile RuntimeDefault")
+        if sc.get("privileged"):
+            f.add("security", path, f"{name} must not be privileged")
+        if sc.get("allowPrivilegeEscalation") is not False:
+            f.add("security", path, f"{name} must set allowPrivilegeEscalation: false")
+        caps = sc.get("capabilities") or {}
+        if "ALL" not in (caps.get("drop") or []):
+            f.add("security", path, f"{name} must drop ALL capabilities")
+        added = [cap for cap in caps.get("add") or [] if cap != "NET_BIND_SERVICE"]
+        if added:
+            f.add("security", path, f"{name} adds capabilities {added}, which is not allowed")
+
+
 def check_render(helm, root, services, loaded, f):
     owners = {}
     for (squad, service), files in sorted(services.items()):
@@ -311,6 +354,7 @@ def check_render(helm, root, services, loaded, f):
                 if (group, kind) not in ALLOWED_KINDS:
                     f.add("render", path, f"renders {kind} ({group or 'core'}), which the AppProjects do not allow")
                 check_exposure(o, squad, env, path, f)
+                check_pod_security(o, path, f)
                 if md.get("namespace") not in (None, ns):
                     f.add("render", path, f"{kind}/{name} sets namespace {md.get('namespace')}, not {ns}")
                 owners.setdefault((ns, group, kind, name), []).append(path)

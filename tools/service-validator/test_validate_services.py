@@ -188,6 +188,26 @@ case("Service type LoadBalancer", dev("links", "web", extra="service:\n  type: L
 case("Service type NodePort", dev("links", "web", extra="service:\n  type: NodePort\n"), ["exposure"])
 case("Service type ClusterIP (explicit) is allowed", dev("links", "web", extra="service:\n  type: ClusterIP\n"), [])
 
+print("== pod security (restricted standard, TEAMBRAVO-103)")
+case("the chart's defaults pass", dev("links", "web"), [])
+case("a different non-root user is allowed", dev("links", "web", extra="podSecurityContext:\n  runAsUser: 101\n"), [])
+case("root user", dev("links", "web", extra="podSecurityContext:\n  runAsUser: 0\n"), ["security"],
+     contains=["must not run as user 0"])
+case("runAsNonRoot switched off", dev("links", "web", extra="podSecurityContext:\n  runAsNonRoot: false\n"), ["security"],
+     contains=["must run as non-root"])
+case("all pod security settings removed", dev("links", "web", extra="podSecurityContext: null\nsecurityContext: null\n"), ["security"])
+case("privilege escalation allowed", dev("links", "web", extra="securityContext:\n  allowPrivilegeEscalation: true\n"), ["security"],
+     contains=["allowPrivilegeEscalation: false"])
+case("privileged container", dev("links", "web", extra="securityContext:\n  privileged: true\n"), ["security"])
+case("capability added", dev("links", "web", extra="securityContext:\n  capabilities:\n    add: [NET_ADMIN]\n"), ["security"],
+     contains=["NET_ADMIN"])
+case("capabilities not dropped", dev("links", "web", extra="securityContext:\n  capabilities:\n    drop: []\n"), ["security"],
+     contains=["drop ALL"])
+case("seccomp unconfined", dev("links", "web", extra="podSecurityContext:\n  seccompProfile:\n    type: Unconfined\n"), ["security"],
+     contains=["seccompProfile RuntimeDefault"])
+case("hostPath volume", dev("links", "web", extra="volumes:\n  - name: host\n    hostPath: {path: /}\n"), ["security"],
+     contains=["hostPath"])
+
 print("== ApplicationSet simulation")
 case("pre-81 generator: hyphenated squad collides with a hyphenated service",
      {**dev("links", "a-web"), **dev("links-a", "web")}, ["unknown-squad", "duplicate-app"],

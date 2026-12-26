@@ -20,7 +20,7 @@ Tested with **Helm v4.2.3** (chart `apiVersion: v2`, also works with Helm 3).
 | `image.repository` | `nginx` | Image to run |
 | `image.digest` | `""` (**required**) | Image digest (`sha256:...`). Tags are not allowed, so the same image is promoted from dev to prod. Rendering fails if it is missing. |
 | `replicaCount` | `1` | Number of pods |
-| `containerPort` | `80` | Port the app listens on inside the container |
+| `containerPort` | `8080` | Port the app listens on inside the container |
 | `service.port` | `80` | Port other services in the cluster use |
 | `ingress.enabled` | `false` | Public routing. Leave `false` for workers and internal services. |
 | `ingress.className` | `traefik` | Ingress controller to use |
@@ -33,6 +33,31 @@ Tested with **Helm v4.2.3** (chart `apiVersion: v2`, also works with Helm 3).
 | `env` | `[]` | Settings passed to the app, e.g. a queue URL. Never secrets. |
 
 **Secrets never go in values files.** They are committed to Git.
+
+## Security defaults (TEAMBRAVO-103)
+
+Every pod runs with settings that meet the Kubernetes **restricted** Pod Security Standard:
+
+| Value | Default | Why |
+|---|---|---|
+| `podSecurityContext.runAsNonRoot` | `true` | Kubernetes refuses to start a container whose image runs as root |
+| `podSecurityContext.runAsUser` / `runAsGroup` / `fsGroup` | `10001` | The user the service templates build their images for |
+| `podSecurityContext.seccompProfile.type` | `RuntimeDefault` | Blocks system calls an app never needs |
+| `securityContext.allowPrivilegeEscalation` | `false` | A process cannot gain more rights than it started with |
+| `securityContext.capabilities.drop` | `[ALL]` | No Linux capabilities (such as changing network settings) |
+
+Because the app is not root, it must listen on a port of 1024 or above, hence `containerPort: 8080`.
+
+An image built for a different non-root user sets only that user, for example nginx-unprivileged (user 101):
+
+```yaml
+podSecurityContext:
+  runAsUser: 101
+  runAsGroup: 101
+  fsGroup: 101
+```
+
+The other defaults stay, because Helm merges a service's values over the chart's. The GitOps validator (`tools/service-validator`, code `security`) refuses any values that weaken these settings: root, `runAsNonRoot: false`, privilege escalation, privileged containers, added capabilities, a seccomp profile other than `RuntimeDefault`, `hostPath` volumes and host networking.
 
 ## Examples
 
@@ -74,4 +99,5 @@ helm template hello charts/service -f examples/hello-web/values-dev.yaml
 | Rendering without a digest | ✅ Fails as intended |
 | Ingress off by default / on with `ingress.enabled=true` | ✅ Not created / created with class `traefik` |
 | Test service running on the cluster | ✅ hello-web 1/1 Running on EKS, served the nginx page |
+| Non-root defaults (TEAMBRAVO-103) | To be recorded: hello-web on nginx-unprivileged 1/1 Running, and no "restricted" warnings from a server-side dry run in links-dev |
 

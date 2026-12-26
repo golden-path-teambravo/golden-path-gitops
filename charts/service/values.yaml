@@ -20,8 +20,25 @@ serviceAccount:
 
 podAnnotations: {}
 podLabels: {}
-podSecurityContext: {}
-securityContext: {}
+
+# Secure by default (TEAMBRAVO-103): these meet the Kubernetes "restricted"
+# Pod Security Standard, so the squad namespaces can enforce it. The service
+# templates already build images that run as user 10001 on port 8080. A
+# service may change a value here (for example runAsUser for an image built for
+# another user), but the GitOps validator refuses anything weaker than
+# "restricted": root, privilege escalation, added capabilities, no seccomp.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
 
 # Worker settings. Empty by default, so web apps run their image as normal.
 # command: replaces the image's start command; args: its arguments
@@ -30,8 +47,9 @@ command: []
 args: []
 env: []
 
-# Port the app listens on inside the container
-containerPort: 80
+# Port the app listens on inside the container. 8080, because a non-root
+# process cannot listen on ports below 1024 (the templates use PORT=8080).
+containerPort: 8080
 
 service:
   enabled: true
