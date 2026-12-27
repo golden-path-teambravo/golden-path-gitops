@@ -27,6 +27,8 @@ env:
   value: https://sqs.eu-west-2.amazonaws.com/264724983119/linkly-eid-e2e-web-dev
 - name: BUCKET_NAME
   value: linkly-eid-e2e-web-dev-264724983119
+- name: APP_SECRET_NAME
+  value: linkly/apps/growth/eid-e2e-web/dev/teambravo-91-test
 ingress:
   enabled: true
   className: traefik
