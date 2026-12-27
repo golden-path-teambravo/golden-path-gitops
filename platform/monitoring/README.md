@@ -229,13 +229,64 @@ Existing alert inhibition rules are preserved.
 
 ### Webhook Credentials
 
-Webhook URLs must be stored outside Git in the `slack-webhooks` Kubernetes
-Secret within the monitoring namespace.
+AWS Secrets Manager is the persistent source of truth for Slack
+webhook credentials, stored in `linkly/monitoring/slack-webhooks`
+in eu-west-2.
 
-Alertmanager reads the credentials from mounted Secret files.
+The persistent foundation Terraform stack in `golden-path` manages
+the secret resource and dedicated IAM reader role. Administrators
+populate credential values separately, keeping them outside Git
+and Terraform state.
 
-The Secret must be provisioned before deploying the Slack routing
-configuration and recreated if the cluster is rebuilt.
+Argo CD bootstrap uses the scoped reader role to retrieve and
+validate all seven required keys: platform, links, analytics,
+accounts, growth, integrations and mobile.
+
+Bootstrap reconciles `monitoring/slack-webhooks` before applying
+the monitoring Application. Alertmanager reads the credentials
+from mounted Secret files.
+
+The Secrets Manager secret survives routine platform teardown.
+After rebuilding the cluster, rerun Argo CD bootstrap to restore
+the Kubernetes Secret.
+
+Retrieval or credential validation failures stop bootstrap before
+cluster changes. Repeated bootstrap runs safely reconcile the
+Secret. Credential updates require another bootstrap run; continuous
+secret synchronisation is not implemented.
+
+See the [Slack Webhook Recovery runbook](https://github.com/golden-path-teambravo/golden-path/blob/main/docs/runbooks/slack-webhook-recovery.md)
+for setup, permissions, credential updates, rebuild recovery,
+rollback and recurring AWS costs.
+
+### Webhook Recovery Validation
+
+Live validation completed on 26–27 December 2026 under
+[TEAMBRAVO-126](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-126/).
+
+| Check | Result |
+|---|---|
+| Scoped reader retrieves and validates all seven values | Passed |
+| Bootstrap restores a deliberately deleted Kubernetes Secret | Passed |
+| Repeated bootstrap reconciles the Secret successfully | Passed |
+| Replacement Alertmanager pod becomes Ready and delivers to Slack | Passed |
+| Secret ARN and current credential version survive platform teardown | Passed |
+| Bootstrap reconciles all seven keys on the rebuilt EKS cluster | Passed |
+| Alertmanager on the rebuilt cluster reports 2/2 Running | Passed |
+| Controlled FIRING and RESOLVED notifications reach #alerts-links | Passed |
+
+The rebuilt cluster was created on 27 December 2026 at 16:09 UTC.
+Its validation run reconciled an existing Kubernetes Secret.
+Restoration from absence was verified separately through the
+deliberate Secret deletion and bootstrap recovery test.
+
+Controlled notifications validated Alertmanager-to-Slack delivery;
+they did not exercise Prometheus rule evaluation.
+
+Implementation:
+[golden-path PR #136](https://github.com/golden-path-teambravo/golden-path/pull/136)
+and
+[golden-path PR #140](https://github.com/golden-path-teambravo/golden-path/pull/140).
 
 ### Routing Validation
 
@@ -361,3 +412,4 @@ and alerting, not automatic message redrive.
 - [TEAMBRAVO-89](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-89/): Add default alerts for web services and queue workers.
 - [TEAMBRAVO-90](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-90/): Slack alert routing.
 - [TEAMBRAVO-96](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-96/): SQS monitoring.
+- [TEAMBRAVO-126](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-126/): Restore Slack webhook secrets from AWS Secrets Manager.
