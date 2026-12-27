@@ -1,7 +1,7 @@
 replicaCount: 1
 image:
   repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/eid-e2e-web
-  digest: sha256:86e6ac9926c8ee6859d06d2ba5c02b847c6c81dad93efc6b325acbe35d9c72ba
+  digest: "sha256:20e4d82a364750f4ed35c9da6b1dbc23e52cadc87c455c69176d76d17a2681ce"
 podLabels:
   service: eid-e2e-web
   team: growth
