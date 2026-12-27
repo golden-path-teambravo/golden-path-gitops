@@ -724,7 +724,7 @@ extraManifests:
               - {key: service, value: hello-worker}
               - {key: environment, value: shared}
               - {key: queue_type, value: main}
-            metrics: &mainMetrics
+            metrics:
               - name: ApproximateNumberOfMessagesVisible
                 statistics: [Maximum]
                 period: 60
@@ -747,64 +747,43 @@ extraManifests:
               - {key: service, value: hello-worker}
               - {key: environment, value: shared}
               - {key: queue_type, value: dlq}
-            metrics: &dlqMetrics
+            metrics:
               - name: ApproximateNumberOfMessagesVisible
                 statistics: [Maximum]
                 period: 60
                 length: 600
                 nilToZero: false
 
-          - name: linkly-access-test-dev
-            namespace: AWS/SQS
-            regions: [eu-west-2]
-            dimensions:
-              - name: QueueName
-                value: linkly-access-test-dev
-            customTags:
-              - {key: team, value: links}
-              - {key: service, value: access-test}
-              - {key: environment, value: dev}
-              - {key: queue_type, value: main}
-            metrics: *mainMetrics
-
-          - name: linkly-access-test-dev-dlq
-            namespace: AWS/SQS
-            regions: [eu-west-2]
-            dimensions:
-              - name: QueueName
-                value: linkly-access-test-dev-dlq
-            customTags:
-              - {key: team, value: links}
-              - {key: service, value: access-test}
-              - {key: environment, value: dev}
-              - {key: queue_type, value: dlq}
-            metrics: *dlqMetrics
-
-          - name: linkly-access-test-prod
-            namespace: AWS/SQS
-            regions: [eu-west-2]
-            dimensions:
-              - name: QueueName
-                value: linkly-access-test-prod
-            customTags:
-              - {key: team, value: links}
-              - {key: service, value: access-test}
-              - {key: environment, value: prod}
-              - {key: queue_type, value: main}
-            metrics: *mainMetrics
-
-          - name: linkly-access-test-prod-dlq
-            namespace: AWS/SQS
-            regions: [eu-west-2]
-            dimensions:
-              - name: QueueName
-                value: linkly-access-test-prod-dlq
-            customTags:
-              - {key: team, value: links}
-              - {key: service, value: access-test}
-              - {key: environment, value: prod}
-              - {key: queue_type, value: dlq}
-            metrics: *dlqMetrics
+        discovery:
+          exportedTagsOnMetrics:
+            AWS/SQS:
+              - team
+              - service
+              - environment
+          jobs:
+            - type: AWS/SQS
+              regions: [eu-west-2]
+              searchTags:
+                - key: team
+                  value: "^(accounts|analytics|growth|integrations|links|mobile)$"
+                - key: environment
+                  value: "^(dev|prod)$"
+                - key: service
+                  value: "^[a-z0-9]+(-[a-z0-9]+)*$"
+              dimensionNameRequirements:
+                - QueueName
+              includeContextOnInfoMetrics: true
+              metrics:
+                - name: ApproximateNumberOfMessagesVisible
+                  statistics: [Maximum]
+                  period: 60
+                  length: 600
+                  nilToZero: false
+                - name: ApproximateAgeOfOldestMessage
+                  statistics: [Maximum]
+                  period: 60
+                  length: 600
+                  nilToZero: false
 
   - apiVersion: apps/v1
     kind: Deployment
@@ -825,7 +804,7 @@ extraManifests:
             environment: shared
           annotations:
             # Increment when the exporter configuration changes.
-            platform.linkly.internal/config-revision: "2"
+            platform.linkly.internal/config-revision: "3"
         spec:
           serviceAccountName: sqs-monitoring
           automountServiceAccountToken: false
@@ -940,3 +919,35 @@ extraManifests:
             - sourceLabels: [custom_tag_queue_type]
               regex: "(.+)"
               targetLabel: queue_type
+
+            # Ownership labels from tag-based discovery.
+            - sourceLabels: [tag_team]
+              regex: "(.+)"
+              targetLabel: team
+            - sourceLabels: [tag_service]
+              regex: "(.+)"
+              targetLabel: service
+            - sourceLabels: [tag_environment]
+              regex: "(.+)"
+              targetLabel: environment
+
+            # Discovery information metrics identify queues by ARN.
+            - sourceLabels: [__name__, name]
+              regex: 'aws_sqs_info;arn:aws:sqs:eu-west-2:[0-9]{12}:(linkly-[a-z0-9-]+-(dev|prod)(-dlq)?)'
+              replacement: '$1'
+              targetLabel: dimension_QueueName
+
+            # Classify dynamically discovered main queues and DLQs.
+            - sourceLabels: [tag_environment, dimension_QueueName]
+              regex: 'dev;linkly-[a-z0-9-]+-dev|prod;linkly-[a-z0-9-]+-prod'
+              replacement: main
+              targetLabel: queue_type
+            - sourceLabels: [tag_environment, dimension_QueueName]
+              regex: 'dev;linkly-[a-z0-9-]+-dev-dlq|prod;linkly-[a-z0-9-]+-prod-dlq'
+              replacement: dlq
+              targetLabel: queue_type
+
+            # Do not retain unclassified SQS series.
+            - sourceLabels: [__name__, queue_type]
+              regex: 'aws_sqs_.*;'
+              action: drop
