@@ -305,23 +305,71 @@ YACE v0.69.0 collects SQS metrics from CloudWatch using EKS Pod Identity.
 The exporter runs in the monitoring namespace with no stored AWS
 credentials or public endpoint.
 
-The configuration explicitly selects approved queues in eu-west-2
-and assigns team, service, environment and queue type labels.
+### Automatic queue discovery (TEAMBRAVO-122)
 
-Collected metrics include queue depth, oldest message age and
-dead-letter queue depth.
+YACE discovers tagged SQS queues in eu-west-2 belonging to the six
+product squads in dev and prod.
 
-IAM grants read-only `cloudwatch:GetMetricStatistics` access.
-AWS requires a wildcard resource for this operation; Eid accepted
-this documented limitation for the simulation.
+Ownership is derived from the Terraform-managed team, service and
+environment tags. Queue names distinguish main queues from dead-letter
+queues.
 
-New queues must be added to the Git-managed exporter configuration.
+The ServiceMonitor normalises discovery labels into the existing
+team, service, environment and queue_type labels. Existing shared
+Prometheus alert rules and Slack routing remain unchanged.
+
+The two legacy hello-worker queues remain statically configured.
+New squad queues do not require individual exporter configuration
+entries.
+
+The existing Pod Identity role requires read-only permissions for:
+
+- cloudwatch:GetMetricStatistics
+- cloudwatch:GetMetricData
+- cloudwatch:ListMetrics
+- tag:GetResources
+
+Permissions remain restricted to the approved AWS region. Apply the
+reviewed foundation IAM changes before activating discovery.
+
+The aws_sqs_info metric identifies discovered queues independently
+of CloudWatch metric availability. YACE runs with the
+`--enable-feature=always-return-info-metrics` flag so discovery
+information is retained even when ListMetrics returns no metrics
+for the discovery job.
+
+The information metric is inventory evidence, not queue depth
+or proof of successful CloudWatch datapoint collection.
+
+Inactive queues may not publish metrics, and oldest-message age may
+be unavailable when a queue is empty. With `nilToZero: false`,
+unavailable datapoints may appear as NaN or absent series rather
+than zero.
+
+Monitoring verification must distinguish queue discovery from
+the availability of finite CloudWatch metric values.
+
 Increment the Deployment's config-revision annotation when changing
 the exporter configuration.
 
-Live collection has been verified for all six configured queues.
-Prometheus reports six queue-depth series and three oldest-message-age
-series with the expected ownership labels.
+### Local discovery validation
+
+Run the discovery configuration and label compatibility tests:
+
+```bash
+python3 -B -m unittest discover -s platform/monitoring/tests -p 'test_sqs_discovery.py' -v
+```
+
+Validation results:
+
+- All 13 discovery configuration tests passed.
+- Helm rendering preserved the exporter configuration and
+  ServiceMonitor relabelling rules.
+- Existing SQS alert regression tests passed using Prometheus v3.17.0.
+- Live automatic discovery remains pending.
+
+The previous six-queue live validation was performed using the
+static configuration under TEAMBRAVO-96.
 
 ### Prometheus validation
 
@@ -367,6 +415,16 @@ curl -fsSG http://localhost:9090/api/v1/query \
 The exporter should report `up=1`. Metric results should include
 the queue identity, team, service, environment and queue type labels.
 
+Query discovered queues independently of metric availability:
+
+```bash
+curl -fsSG http://localhost:9090/api/v1/query --data-urlencode 'query=aws_sqs_info' | python3 -m json.tool
+```
+
+Discovered queues should include team, service, environment,
+dimension_QueueName and queue_type labels. Check both the main
+queue and its dead-letter queue.
+
 ### Shared SQS alerts
 
 | Alert | Condition | Duration | Severity |
@@ -381,7 +439,8 @@ squad Slack routing through their team ownership labels.
 Automated tests in `tests/sqs-alerts.test.yaml` validate firing delays,
 ownership labels and recovery.
 
-IAM policy simulation confirmed metric reads are allowed while the
+During the original TEAMBRAVO-96 validation, IAM policy simulation
+confirmed metric reads were allowed while the
 tested CloudWatch write, SQS message consumption and S3 listing
 operations are denied.
 
@@ -412,4 +471,5 @@ and alerting, not automatic message redrive.
 - [TEAMBRAVO-89](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-89/): Add default alerts for web services and queue workers.
 - [TEAMBRAVO-90](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-90/): Slack alert routing.
 - [TEAMBRAVO-96](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-96/): SQS monitoring.
+- [TEAMBRAVO-122](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-122/): Verify monitoring automatically for every new service.
 - [TEAMBRAVO-126](https://pilot-program.coderco.io/production-simulation/browse/TEAMBRAVO-126/): Restore Slack webhook secrets from AWS Secrets Manager.
