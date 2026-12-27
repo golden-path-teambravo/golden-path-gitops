@@ -650,6 +650,40 @@ kube-state-metrics:
     - pods=[team,service,environment,app.kubernetes.io/instance]
     - deployments=[team,service,environment,app.kubernetes.io/instance]
 
+  # The chart's default collectors without "secrets". The chart derives both
+  # the --resources flag and its ClusterRole from this list, so
+  # kube-state-metrics has no Secret access anywhere (it could otherwise read
+  # the deploy verifier's GitHub App keys). Only the kube_secret_* metrics go;
+  # no rule or dashboard here uses them.
+  collectors:
+    - certificatesigningrequests
+    - configmaps
+    - cronjobs
+    - daemonsets
+    - deployments
+    - endpointslices
+    - horizontalpodautoscalers
+    - ingresses
+    - jobs
+    - leases
+    - limitranges
+    - mutatingwebhookconfigurations
+    - namespaces
+    - networkpolicies
+    - nodes
+    - persistentvolumeclaims
+    - persistentvolumes
+    - poddisruptionbudgets
+    - pods
+    - replicasets
+    - replicationcontrollers
+    - resourcequotas
+    - services
+    - statefulsets
+    - storageclasses
+    - validatingwebhookconfigurations
+    - volumeattachments
+
 nodeExporter:
   enabled: true
 
