@@ -333,11 +333,21 @@ Permissions remain restricted to the approved AWS region. Apply the
 reviewed foundation IAM changes before activating discovery.
 
 The aws_sqs_info metric identifies discovered queues independently
-of CloudWatch datapoint availability. Its value is not queue depth.
+of CloudWatch metric availability. YACE runs with the
+`--enable-feature=always-return-info-metrics` flag so discovery
+information is retained even when ListMetrics returns no metrics
+for the discovery job.
+
+The information metric is inventory evidence, not queue depth
+or proof of successful CloudWatch datapoint collection.
 
 Inactive queues may not publish metrics, and oldest-message age may
-be absent when a queue is empty. Missing datapoints are not converted
-to zero.
+be unavailable when a queue is empty. With `nilToZero: false`,
+unavailable datapoints may appear as NaN or absent series rather
+than zero.
+
+Monitoring verification must distinguish queue discovery from
+the availability of finite CloudWatch metric values.
 
 Increment the Deployment's config-revision annotation when changing
 the exporter configuration.
@@ -352,7 +362,7 @@ python3 -B -m unittest discover -s platform/monitoring/tests -p 'test_sqs_discov
 
 Validation results:
 
-- All 12 discovery configuration tests passed.
+- All 13 discovery configuration tests passed.
 - Helm rendering preserved the exporter configuration and
   ServiceMonitor relabelling rules.
 - Existing SQS alert regression tests passed using Prometheus v3.17.0.

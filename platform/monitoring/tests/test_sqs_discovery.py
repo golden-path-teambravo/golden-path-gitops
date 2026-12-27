@@ -27,6 +27,18 @@ class DiscoveryTests(unittest.TestCase):
             and item["metadata"]["name"] == "sqs-monitoring"
         )
 
+        deployment = next(
+            item for item in manifests
+            if item["kind"] == "Deployment"
+            and item["metadata"]["name"] == "sqs-monitoring"
+        )
+
+        cls.exporter_args = next(
+            container["args"]
+            for container in deployment["spec"]["template"]["spec"]["containers"]
+            if container["name"] == "yace"
+        )
+
         cls.config = yaml.safe_load(
             configmap["data"]["config.yml"]
         )
@@ -182,6 +194,37 @@ class DiscoveryTests(unittest.TestCase):
             "linkly-eid-e2e-web-dev-dlq",
         )
         self.assertEqual(result["queue_type"], "dlq")
+
+    def test_discovery_without_listed_cloudwatch_metrics(self):
+        # YACE v0.69.0 requires this feature when ListMetrics
+        # returns no metrics for an entire discovery job.
+        self.assertIn(
+            "--enable-feature=always-return-info-metrics",
+            self.exporter_args,
+        )
+
+        # Only discovery information is available.
+        for suffix, queue_type in (("", "main"), ("-dlq", "dlq")):
+            queue = "linkly-eid-e2e-web-dev" + suffix
+
+            with self.subTest(queue=queue):
+                result = self.apply_relabel({
+                    "__name__": "aws_sqs_info",
+                    "name": (
+                        "arn:aws:sqs:eu-west-2:111122223333:"
+                        + queue
+                    ),
+                    "tag_team": "growth",
+                    "tag_service": "eid-e2e-web",
+                    "tag_environment": "dev",
+                })
+
+                self.assertIsNotNone(result)
+                self.assertEqual(result["dimension_QueueName"], queue)
+                self.assertEqual(result["queue_type"], queue_type)
+                self.assertEqual(result["team"], "growth")
+                self.assertEqual(result["service"], "eid-e2e-web")
+                self.assertEqual(result["environment"], "dev")
 
     def test_legacy_static_metrics(self):
         result = self.apply_relabel({

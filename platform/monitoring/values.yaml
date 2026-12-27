@@ -826,6 +826,7 @@ extraManifests:
                 - --config.file=/etc/yace/config.yml
                 - --scraping-interval=60
                 - --disable-account-alias-lookup
+                - --enable-feature=always-return-info-metrics
 
               env:
                 - name: AWS_REGION
