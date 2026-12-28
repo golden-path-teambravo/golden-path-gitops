@@ -220,6 +220,56 @@ def prod_digest(repo, path, ref):
     image = (values or {}).get("image") if isinstance(values, dict) else None
     return image.get("digest") if isinstance(image, dict) else None
 
+def check_rollback(repo, pr, files, base_images, head_images):
+    """Allow only the immediately previous prod image from this file's main history.
+
+    A rollback changes exactly one digest scalar, never chart/configuration/dev.
+    The caller still requires an up-to-date branch and independent head approval.
+    History is anchored to the checked base SHA, not to a requester-supplied ref.
+    """
+    require(pr["head"]["repo"]["full_name"] == repo, "Rollback branch must belong to this repository")
+    require(len(files) == 1 and files[0]["status"] == "modified"
+            and re.fullmatch(r"services/[a-z0-9-]+/[a-z0-9-]+/values-prod\.yaml", files[0]["filename"]),
+            "Rollback must modify only one existing prod values file")
+    path = files[0]["filename"]
+    def text(ref):
+        result = api(f"repos/{repo}/contents/{quote(path)}?ref={ref}")
+        return base64.b64decode(result["content"]).decode("utf-8")
+    base, head = text(pr["base"]["sha"]), text(pr["head"]["sha"])
+    # Reuse the scalar-only editor used by the promotion writer: even unrelated
+    # formatting, duplicate YAML keys or additional fields cannot hide in a rollback.
+    from promote_image import get_field
+    def replace_digest(original, digest):
+        require(not any(isinstance(token, (yaml.AnchorToken, yaml.AliasToken))
+                        for token in yaml.scan(original)), "Rollback does not support YAML aliases")
+        node = get_field(get_field(yaml.compose(original), "image"), "digest")
+        return original[:node.start_mark.index] + chr(34) + digest + chr(34) + original[node.end_mark.index:]
+    before, after = yaml.safe_load(base), yaml.safe_load(head)
+    current, target = before["image"]["digest"], after["image"]["digest"]
+    require(re.fullmatch(r"sha256:[a-f0-9]{64}", target) and target != current,
+            "Rollback needs a different valid image digest")
+    require(head == replace_digest(base, target), "Rollback may change only image.digest")
+    history = api(f"repos/{repo}/commits?sha={pr['base']['sha']}&path={quote(path)}&per_page=100")
+    previous = None
+    for entry in history:
+        historical = yaml.safe_load(text(entry["sha"]))
+        if historical["image"]["digest"] != current:
+            require(historical["image"]["repository"] == before["image"]["repository"],
+                    "Previous release uses a different image repository")
+            previous = historical["image"]["digest"]
+            break
+    require(previous == target, "Rollback target must be the immediately previous prod digest on main")
+    require(isinstance(base_images, dict) and isinstance(head_images, dict), "Rendered prod images are required")
+    service = "/".join(path.split("/")[1:3])
+    image = before["image"]["repository"]
+    expected = {key: list(value) for key, value in base_images.items()}
+    require(service in expected and image + "@" + current in expected[service],
+            "Current prod image must appear in the trusted base render")
+    expected[service] = [image + "@" + target if value == image + "@" + current else value
+                         for value in expected[service]]
+    require(head_images == expected, "Rollback must change only the selected service's rendered image")
+
+
 def check_human_prod_change(repo, pr, prod_files):
     """A person's PR may change prod configuration but never a prod image.
 
@@ -343,10 +393,15 @@ def check_approval(repo, number, expected_head, base_images=None, head_images=No
     registration = False
 
     if human:
-        check_human_prod_change(repo, pr, prod_files)
+        rollback = branch.startswith("fix/rollback-")
+        if rollback:
+            check_rollback(repo, pr, files, base_images, head_images)
+        else:
+            check_human_prod_change(repo, pr, prod_files)
         # A chart edit can change the image prod runs without touching any
         # values file, so compare the rendered images, not just the values.
-        check_rendered_images(base_images, head_images)
+        if not rollback:
+            check_rendered_images(base_images, head_images)
         check_up_to_date(repo, pr, base_sha)
         requester_id = pr["user"]["id"]
     else:
