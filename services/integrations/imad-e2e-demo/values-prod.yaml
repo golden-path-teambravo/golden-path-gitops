@@ -1,0 +1,53 @@
+replicaCount: 1
+image:
+  repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/imad-e2e-demo
+  digest: sha256:bab324acafd66d8a9ae723575a9f95528d82ca7a594fb52880a09af38c495aa6
+podLabels:
+  service: imad-e2e-demo
+  team: integrations
+  environment: prod
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+env:
+- name: ENVIRONMENT
+  value: prod
+- name: PORT
+  value: '8080'
+- name: AWS_REGION
+  value: eu-west-2
+- name: QUEUE_URL
+  value: https://sqs.eu-west-2.amazonaws.com/264724983119/linkly-imad-e2e-demo-prod
+- name: BUCKET_NAME
+  value: linkly-imad-e2e-demo-prod-264724983119
+containerPort: 8080
+service:
+  enabled: true
+  type: ClusterIP
+  port: 80
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-production
+  hosts:
+  - host: imad-e2e-demo.integrations.project-hub.click
+    paths:
+    - path: /
+      pathType: Prefix
+  tls:
+  - hosts:
+    - imad-e2e-demo.integrations.project-hub.click
+    secretName: imad-e2e-demo-tls
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
