@@ -53,3 +53,6 @@ readinessProbe:
   httpGet:
     path: /healthz
     port: http
+# TEAMBRAVO-116 acceptance: a fresh dev release (same image) for the corrected verifier
+podAnnotations:
+  linkly.io/tb116-acceptance: "2026-12-27-tb117-retest"
