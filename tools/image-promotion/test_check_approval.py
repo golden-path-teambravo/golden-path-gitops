@@ -921,5 +921,72 @@ class TestApprovalWorkflowConcurrency(unittest.TestCase):
         self.assertEqual(workflow["jobs"]["approval"]["name"], "Independent promotion approval")
         self.assertEqual(workflow["permissions"], {"contents": "read", "pull-requests": "read"})
 
+
+class TestApprovedRollback(unittest.TestCase):
+    def setUp(self):
+        self.fixture = TestHumanProdChange()
+        self.fixture.setUp()
+        f = self.fixture
+        f.pr['head']['ref'] = 'fix/rollback-orders-prod'
+        f.digests[HEAD_SHA] = f.NEW_DIGEST
+        f.digests[OLD_SHA] = f.NEW_DIGEST
+        f.head_images = {'growth/orders': ['example@' + f.NEW_DIGEST]}
+        original = f.fake_api
+        self.history = [{'sha': f.BASE_SHA}, {'sha': OLD_SHA}]
+        def api(path, paginated=False):
+            if '/commits?sha=' in path:
+                return self.history
+            return original(path, paginated)
+        f.fake_api = api
+
+    def test_previous_prod_image_with_independent_approval_passes(self):
+        self.fixture.run_check()
+
+    def test_missing_self_and_stale_approval_refused(self):
+        f = self.fixture
+        for reviews in ([], [review(user_id=f.AUTHOR_ID)], [review(commit_id=OLD_SHA)]):
+            f.reviews = reviews
+            with self.assertRaisesRegex(ValueError, 'reviewer must approve'):
+                f.run_check()
+
+    def test_arbitrary_image_refused(self):
+        self.fixture.digests[OLD_SHA] = 'sha256:' + '3' * 64
+        with self.assertRaisesRegex(ValueError, 'previous prod digest'):
+            self.fixture.run_check()
+
+    def test_no_previous_release_refused(self):
+        self.history = []
+        with self.assertRaisesRegex(ValueError, 'previous prod digest'):
+            self.fixture.run_check()
+
+    def test_extra_file_refused(self):
+        self.fixture.files.append({'filename': 'README.md', 'status': 'modified'})
+        with self.assertRaisesRegex(ValueError, 'only one'):
+            self.fixture.run_check()
+
+    def test_hidden_rendered_image_change_refused(self):
+        self.fixture.head_images['growth/other'] = ['evil@sha256:' + 'f' * 64]
+        with self.assertRaisesRegex(ValueError, 'rendered image'):
+            self.fixture.run_check()
+
+    def test_stale_branch_refused(self):
+        self.fixture.comparison['behind_by'] = 1
+        with self.assertRaisesRegex(ValueError, 'behind'):
+            self.fixture.run_check()
+
+    def test_extra_setting_change_refused(self):
+        f = self.fixture
+        original = f.values
+        def values(ref):
+            import base64
+            result = original(ref)
+            if ref == HEAD_SHA:
+                result['content'] = base64.b64encode(base64.b64decode(result['content']).replace(b'replicaCount: 2', b'replicaCount: 3')).decode()
+            return result
+        f.values = values
+        with self.assertRaisesRegex(ValueError, 'only image.digest'):
+            f.run_check()
+
+
 if __name__ == "__main__":
     unittest.main()
