@@ -1,0 +1,53 @@
+replicaCount: 1
+image:
+  repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/flask-demo-yo
+  digest: sha256:be2123fee8de292aed81e776de60be4fdfd21af4afc1caf205dea2745a187218
+podLabels:
+  service: flask-demo-yo
+  team: links
+  environment: dev
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+env:
+- name: ENVIRONMENT
+  value: dev
+- name: PORT
+  value: '8080'
+- name: AWS_REGION
+  value: eu-west-2
+- name: QUEUE_URL
+  value: https://sqs.eu-west-2.amazonaws.com/264724983119/linkly-flask-demo-yo-dev
+- name: BUCKET_NAME
+  value: linkly-flask-demo-yo-dev-264724983119
+containerPort: 8080
+service:
+  enabled: true
+  type: ClusterIP
+  port: 80
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-production
+  hosts:
+  - host: flask-demo-yo.links.dev.project-hub.click
+    paths:
+    - path: /
+      pathType: Prefix
+  tls:
+  - hosts:
+    - flask-demo-yo.links.dev.project-hub.click
+    secretName: flask-demo-yo-tls
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
