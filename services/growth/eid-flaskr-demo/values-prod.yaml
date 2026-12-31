@@ -1,0 +1,52 @@
+replicaCount: 1
+image:
+  repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/eid-flaskr-demo
+  digest: "sha256:2b7eeef5fac91bb4348b6ded3eaec9b40ef4f4d11cad37b35b8f6381a25c9929"
+podLabels:
+  service: eid-flaskr-demo
+  team: growth
+  environment: prod
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+env:
+- name: ENVIRONMENT
+  value: prod
+- name: PORT
+  value: '8080'
+- name: FLASK_SECRET_KEY
+  valueFrom:
+    secretKeyRef:
+      name: flaskr-session
+      key: FLASK_SECRET_KEY
+containerPort: 8080
+service:
+  enabled: true
+  type: ClusterIP
+  port: 80
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-production
+  hosts:
+  - host: eid-flaskr-demo.growth.project-hub.click
+    paths:
+    - path: /
+      pathType: Prefix
+  tls:
+  - hosts:
+    - eid-flaskr-demo.growth.project-hub.click
+    secretName: eid-flaskr-demo-tls
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
