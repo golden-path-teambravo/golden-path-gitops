@@ -756,6 +756,8 @@ class TestRenderRefusesSymlinks(unittest.TestCase):
             with self.subTest(link=link), tempfile.TemporaryDirectory() as tmp:
                 root = self.tree(tmp)
                 path = root / link
+                # The test must also work after example services are removed.
+                path.parent.mkdir(parents=True, exist_ok=True)
                 if path.exists():
                     path.unlink()
                 path.symlink_to(target)
