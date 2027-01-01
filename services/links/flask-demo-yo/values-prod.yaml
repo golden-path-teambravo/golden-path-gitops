@@ -1,7 +1,7 @@
 replicaCount: 1
 image:
   repository: 264724983119.dkr.ecr.eu-west-2.amazonaws.com/linkly/flask-demo-yo
-  digest: "sha256:e9226be2028f1ad403827f6937c348beb9b9364543ed08ea2782f6efbe757bc2"
+  digest: "sha256:be2123fee8de292aed81e776de60be4fdfd21af4afc1caf205dea2745a187218"
 podLabels:
   service: flask-demo-yo
   team: links
